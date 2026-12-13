@@ -131,14 +131,12 @@ fn a_gate_off_softens_its_section_and_still_builds_it() {
         ("APP_FTPS_PASV_MIN", "9"),
     ]);
     let (value, issues) = Ftps::safe_parse(&vars, "APP_FTPS");
+    // the refine judges only parsed values, so with the port broken it does not run
     assert_eq!(
         summary(&issues),
-        vec![
-            issue("APP_FTPS_PORT", "invalid", Severity::Warning),
-            issue("APP_FTPS_PASV_MIN", "invalid", Severity::Warning),
-        ]
+        vec![issue("APP_FTPS_PORT", "invalid", Severity::Warning)]
     );
-    // the field that failed took its type's default; the refine ran on the built struct
+    // the field that failed took its type's default
     let ftps = value.unwrap();
     assert_eq!(ftps.port, 0);
     assert_eq!((ftps.pasv_min, ftps.pasv_max), (9, 2));
@@ -146,6 +144,15 @@ fn a_gate_off_softens_its_section_and_still_builds_it() {
     let messages = chain(&*issues[0]);
     assert!(messages[0].contains("`APP_FTPS`"), "{messages:?}");
     assert_eq!(messages[1], "`APP_FTPS_PORT` does not parse");
+
+    // every field parsed: the refine runs, and its error is softened too
+    let vars = EnvVars::from([("APP_FTPS", "false"), ("APP_FTPS_PASV_MIN", "9")]);
+    let (value, issues) = Ftps::safe_parse(&vars, "APP_FTPS");
+    assert!(value.is_some());
+    assert_eq!(
+        summary(&issues),
+        vec![issue("APP_FTPS_PASV_MIN", "invalid", Severity::Warning)]
+    );
 }
 
 #[test]
@@ -312,4 +319,202 @@ fn the_fail_fast_parse_is_unchanged() {
         err,
         EnvStructError::ParseEnvError { var_name, .. } if var_name == "APP_PORT"
     ));
+}
+
+#[derive(EnvStruct, Debug)]
+struct Leaky {
+    count: Option<std::num::NonZeroU32>,
+    labels: Option<std::collections::HashMap<String, String>>,
+    tags: Option<std::collections::BTreeMap<String, String>>,
+}
+
+#[test]
+fn the_library_parsers_never_quote_the_value() {
+    let vars = EnvVars::from([
+        ("APP_COUNT", "hunter2"),
+        ("APP_LABELS", "team=core;s3cret"),
+        ("APP_TAGS", "s3cret"),
+    ]);
+    let (_, issues) = Leaky::safe_parse(&vars, "APP");
+    assert_eq!(issues.len(), 3, "{issues:?}");
+    for issue in &issues {
+        let text = format!("{issue:?} {}", chain(&**issue).join(" / "));
+        assert!(
+            !text.contains("hunter2") && !text.contains("s3cret"),
+            "{text}"
+        );
+    }
+}
+
+static REFINED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn count_refine(_: &Counted, _: &mut RefineCtx<'_>) {
+    REFINED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = count_refine)]
+struct Counted {
+    #[env(flatten, gate)]
+    pin: Option<bool>,
+    port: u16,
+}
+
+#[test]
+fn a_refine_does_not_run_on_a_section_off_with_a_field_that_failed() {
+    let before = REFINED.load(std::sync::atomic::Ordering::SeqCst);
+    let vars = EnvVars::from([("APP", "false"), ("APP_PORT", "x")]);
+    let (value, issues) = Counted::safe_parse(&vars, "APP");
+    assert!(value.is_some());
+    assert_eq!(
+        summary(&issues),
+        vec![issue("APP_PORT", "invalid", Severity::Warning)]
+    );
+    assert_eq!(REFINED.load(std::sync::atomic::Ordering::SeqCst), before);
+
+    let vars = EnvVars::from([("APP", "false"), ("APP_PORT", "1")]);
+    let (value, _) = Counted::safe_parse(&vars, "APP");
+    assert!(value.is_some());
+    assert_eq!(
+        REFINED.load(std::sync::atomic::Ordering::SeqCst),
+        before + 1
+    );
+}
+
+#[derive(EnvStruct, Debug, Default)]
+struct Sec {
+    #[env(flatten, gate)]
+    pin: Option<bool>,
+    port: u16,
+}
+
+#[derive(EnvStruct, Debug)]
+struct Shared {
+    sec: Sec,
+    #[env(name = "sec_port")]
+    dup: u16,
+}
+
+#[test]
+fn a_variable_two_fields_read_is_never_softened() {
+    let vars = EnvVars::from([("APP_SEC", "false"), ("APP_SEC_PORT", "x")]);
+    let (value, issues) = Shared::safe_parse(&vars, "APP");
+    assert!(value.is_none());
+    assert_eq!(
+        summary(&issues),
+        vec![
+            issue("APP_SEC_PORT", "invalid", Severity::Error),
+            issue("APP_SEC_PORT", "invalid", Severity::Error),
+        ]
+    );
+}
+
+#[derive(EnvStruct, Debug)]
+struct Outer {
+    #[env(flatten, gate)]
+    on: bool,
+    #[env(default = 1)]
+    level: u8,
+    inner: Sec,
+    #[env(with = WithJson::<Vec<u8>>, default = "[]")]
+    bytes: Vec<u8>,
+}
+
+#[test]
+fn a_gated_section_inside_a_gated_section() {
+    // the outer gate off softens everything below it, the inner section's own fields included
+    let vars = EnvVars::from([
+        ("APP", "false"),
+        ("APP_LEVEL", "x"),
+        ("APP_INNER_PORT", "x"),
+        ("APP_BYTES", "{"),
+    ]);
+    let (value, issues) = Outer::safe_parse(&vars, "APP");
+    assert!(value.is_some(), "{issues:?}");
+    assert_eq!(
+        summary(&issues),
+        vec![
+            issue("APP_LEVEL", "invalid", Severity::Warning),
+            issue("APP_INNER_PORT", "invalid", Severity::Warning),
+            issue("APP_BYTES", "invalid", Severity::Warning),
+        ]
+    );
+
+    // the outer on and the inner off: only the inner section is softened; a `with` field is
+    // collected too
+    let vars = EnvVars::from([
+        ("APP", "true"),
+        ("APP_LEVEL", "x"),
+        ("APP_INNER", "false"),
+        ("APP_INNER_PORT", "x"),
+        ("APP_BYTES", "{"),
+    ]);
+    let (value, issues) = Outer::safe_parse(&vars, "APP");
+    assert!(value.is_none());
+    assert_eq!(
+        summary(&issues),
+        vec![
+            issue("APP_LEVEL", "invalid", Severity::Error),
+            issue("APP_INNER_PORT", "invalid", Severity::Warning),
+            issue("APP_BYTES", "invalid", Severity::Error),
+        ]
+    );
+}
+
+#[derive(EnvStruct, Debug)]
+struct TwoGates {
+    #[env(gate)]
+    enabled: bool,
+    #[env(gate)]
+    licensed: Option<bool>,
+    port: u16,
+}
+
+#[test]
+fn any_gate_off_turns_the_section_off() {
+    for (enabled, licensed, severity) in [
+        ("false", "true", Severity::Warning),
+        ("true", "false", Severity::Warning),
+        ("true", "true", Severity::Error),
+    ] {
+        let vars = EnvVars::from([
+            ("APP_ENABLED", enabled),
+            ("APP_LICENSED", licensed),
+            ("APP_PORT", "x"),
+        ]);
+        let (_, issues) = TwoGates::safe_parse(&vars, "APP");
+        assert_eq!(
+            summary(&issues),
+            vec![issue("APP_PORT", "invalid", severity)],
+            "{enabled} {licensed}"
+        );
+    }
+}
+
+#[derive(EnvStruct, Debug)]
+struct Pair(#[env(name = "a")] u8, #[env(name = "b")] u8);
+
+#[derive(EnvStruct, Debug)]
+struct Generic<T: EnvParsePrimitive + std::fmt::Debug> {
+    value: T,
+    other: u8,
+}
+
+#[test]
+fn tuple_and_generic_structs_collect_every_issue() {
+    let vars = EnvVars::from([("APP_A", "x"), ("APP_B", "y")]);
+    let (value, issues) = Pair::safe_parse(&vars, "APP");
+    assert!(value.is_none());
+    assert_eq!(
+        summary(&issues),
+        vec![
+            issue("APP_A", "invalid", Severity::Error),
+            issue("APP_B", "invalid", Severity::Error),
+        ]
+    );
+
+    let vars = EnvVars::from([("APP_VALUE", "x"), ("APP_OTHER", "y")]);
+    let (value, issues) = Generic::<u16>::safe_parse(&vars, "APP");
+    assert!(value.is_none());
+    assert_eq!(issues.len(), 2, "{issues:?}");
 }

@@ -125,7 +125,9 @@ pub trait EnvParseNested {
     ///
     /// # Returns
     ///
-    /// The value, or `None` when a failure was recorded.
+    /// The value, or `None` when it cannot be built. A derived struct may be built while its
+    /// `refine` records an error, or a section switched off records one that is never softened;
+    /// `safe_parse` decides by the errors recorded, not by this value.
     fn collect_from_env_vars(
         vars: &EnvVars,
         var_name: impl AsRef<str>,

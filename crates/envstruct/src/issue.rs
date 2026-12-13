@@ -2,7 +2,8 @@
 //!
 //! `safe_parse` reads every field, records what is wrong with each as an [`Issue`] and goes on, so
 //! a configuration with three mistakes shows all three at once. An issue never holds the variable's
-//! value: it may be a secret.
+//! value, which may be a secret; its cause is the parser's own error: the library's parsers do not
+//! quote the value, a parser of another crate (serde_json behind `EnvJson`) may.
 //!
 //! Two attributes shape the result:
 //! - `#[env(gate)]` on a switch field: while the switch is off, the issues of its section are
@@ -271,6 +272,9 @@ impl<T: Gate> Gate for Option<T> {
 pub struct IssueSink {
     issues: Issues,
     inactive: Vec<Inactive>,
+    /// Variables more than one field reads: an error about one is never softened, since a field
+    /// outside the section switched off may be the one that reported it.
+    shared: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -305,7 +309,8 @@ impl IssueSink {
     /// error.
     pub fn push_boxed(&mut self, issue: Box<dyn Issue>) {
         let softens = issue.severity() == Severity::Error
-            && issue.code() != BasicCode::InvalidDefault.as_str();
+            && issue.code() != BasicCode::InvalidDefault.as_str()
+            && !self.shared.iter().any(|name| reads(name, issue.var()));
         let gate = self
             .inactive
             .iter()
@@ -385,7 +390,19 @@ pub trait EnvStructIssues: EnvParseNested {
     where
         Self: Sized,
     {
+        let prefix = prefix.as_ref();
         let mut sink = IssueSink::new();
+        let entries = Self::get_env_entries(prefix, None);
+        if let Some(entries) = collected(entries, &mut sink) {
+            let mut names: Vec<String> = entries.into_iter().map(|entry| entry.name).collect();
+            names.sort();
+            let shared = names.windows(2).filter_map(|pair| match pair {
+                [first, second] if first == second => Some(first.clone()),
+                _ => None,
+            });
+            sink.shared.extend(shared);
+            sink.shared.dedup();
+        }
         let value = Self::collect_from_env_vars(vars, prefix, None, &mut sink);
         let issues = sink.into_issues();
         let value = value.filter(|_| !has_errors(&issues));

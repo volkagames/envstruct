@@ -349,8 +349,10 @@ where
             .filter(|s| !s.is_empty())
             .map(|s| match s.split_once('=') {
                 Some((key, value)) => Ok((K::parse(key)?, V::parse(value)?)),
-                None => Err(Box::new(EnvStructError::InvalidVarFormat(s.to_owned()))
-                    as Box<dyn std::error::Error + Send + Sync + 'static>),
+                // the entry is not quoted: it may hold a secret
+                None => Err(BoxError::from(
+                    "an entry has no `=` between its key and value",
+                )),
             })
             .collect::<Result<HashMap<_, _>, _>>()?;
         Ok(v)
@@ -369,8 +371,10 @@ where
             .filter(|s| !s.is_empty())
             .map(|s| match s.split_once('=') {
                 Some((key, value)) => Ok((K::parse(key)?, V::parse(value)?)),
-                None => Err(Box::new(EnvStructError::InvalidVarFormat(s.to_owned()))
-                    as Box<dyn std::error::Error + Send + Sync + 'static>),
+                // the entry is not quoted: it may hold a secret
+                None => Err(BoxError::from(
+                    "an entry has no `=` between its key and value",
+                )),
             })
             .collect::<Result<BTreeMap<_, _>, _>>()?;
         Ok(v)
@@ -440,9 +444,8 @@ macro_rules! implement_non_zero {
     ($x:ty) => {
         impl EnvParsePrimitive for $x {
             fn parse(val: &str) -> Result<Self, BoxError> {
-                let value: $x = val
-                    .parse()
-                    .map_err(|_err| Box::new(EnvStructError::InvalidVarFormat(val.to_owned())))?;
+                // std's `ParseIntError` does not quote the value, which may be a secret
+                let value: $x = val.parse()?;
                 Ok(value)
             }
         }

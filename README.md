@@ -68,7 +68,7 @@ let config = Config::with_prefix_from_vars("MY_APP", [
 
 ## Collecting every issue
 
-`Config::safe_parse(&vars, "MY_APP")` reads every field instead of stopping at the first failure, and returns the value with every issue it found, like zod's `safeParse`. The value is `Some` only when no issue is an error. An issue names its variable, a stable `code()` and a `severity()`; it never holds the variable's value, which may be a secret, and its cause is `std::error::Error::source`.
+`Config::safe_parse(&vars, "MY_APP")` reads every field instead of stopping at the first failure, and returns the value with every issue it found, like zod's `safeParse`. The value is `Some` only when no issue is an error. An issue names its variable, a stable `code()` and a `severity()`; it never holds the variable's value, which may be a secret. Its cause, `std::error::Error::source`, is the parser's own error: the library's parsers do not quote the value, a parser of another crate (serde_json behind `EnvJson`) may.
 
 ```rust
 fn refine_ftps(env: &Ftps, ctx: &mut RefineCtx<'_>) {
@@ -95,8 +95,8 @@ for issue in &issues {
 }
 ```
 
-- `#[env(gate)]` marks a switch (`bool`, or `Option<bool>` where unset is on). While it is off, every error about a variable of its struct, a `refine`'s included, becomes a warning: nothing reads the section. The struct is still built, a field that failed taking `Default::default()`, so every field of a gated struct implements `Default`. A default that does not parse is a fault of the program and stays an error.
-- `#[env(refine = path)]` runs `fn(&Self, &mut RefineCtx<'_>)` once the struct is built: checks across fields, which report through the context. A struct with a field that failed is not built, and its check does not run.
+- `#[env(gate)]` marks a switch (`bool`, or `Option<bool>` where unset is on). While it is off, every error about a variable of its struct, a `refine`'s included, becomes a warning: nothing reads the section. The struct is still built, a field that failed taking `Default::default()`, so every field of a gated struct implements `Default`. A default that does not parse is a fault of the program and stays an error, and so does an error about a variable two fields read.
+- `#[env(refine = path)]` runs `fn(&Self, &mut RefineCtx<'_>)` once every field of the struct parsed: checks across fields, which report through the context. With a field that failed the check does not run, in a section switched off too.
 - `Issue` is a trait: an application records issues of its own type with `RefineCtx::push`. The library's own is `BasicIssue`.
 - `Config::unknown_vars(&vars, "MY_APP", "MY_APP_")` lists the variables under a namespace that no field reads.
 

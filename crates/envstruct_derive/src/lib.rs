@@ -333,9 +333,13 @@ fn collect_fn(
         (off_stmts, this)
     };
 
+    // On a section switched off the struct is built even with a field that failed; the check judges
+    // only parsed values, so it runs when every field parsed.
     let refine_call = refine.map(|refine| {
         quote_spanned! {refine.span() =>
-            #refine(&__envstruct_this, &mut ::envstruct::RefineCtx::new(__envstruct_prefix, sink));
+            if __envstruct_complete {
+                #refine(&__envstruct_this, &mut ::envstruct::RefineCtx::new(__envstruct_prefix, sink));
+            }
         }
     });
 
@@ -351,6 +355,7 @@ fn collect_fn(
             #( #gate_stmts )*
             #off_stmts
             #( #field_stmts )*
+            let __envstruct_complete = true #( && #locals.is_some() )*;
             let __envstruct_this = #this;
             #refine_call
             ::core::option::Option::Some(__envstruct_this)
