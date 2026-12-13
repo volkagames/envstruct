@@ -67,6 +67,25 @@ pub trait EnvParsePrimitive {
         parse_var(var_name, vars.var(var_name), default, Self::parse)
     }
 
+    /// Parses a variable of `vars` like `parse_from_env_vars`, recording a failure in `sink`
+    /// instead of returning it.
+    ///
+    /// # Returns
+    ///
+    /// * `Option<Self>` - The parsed value, or `None` when its failure was recorded.
+    fn collect_from_env_vars(
+        vars: &EnvVars,
+        var_name: impl AsRef<str>,
+        default: Option<&str>,
+        sink: &mut IssueSink,
+    ) -> Option<Self>
+    where
+        Self: Sized,
+    {
+        let parsed = Self::parse_from_env_vars(vars, var_name, default);
+        collected(parsed, sink)
+    }
+
     /// Retrieves environment variable entries for documentation purposes.
     ///
     /// # Arguments
@@ -86,6 +105,19 @@ pub trait EnvParsePrimitive {
             typ: std::any::type_name::<Self>().to_string(),
             default: default.map(|v| v.to_string()),
         }])
+    }
+}
+
+/// The value of `parsed`, or `None` with its failure recorded in `sink`. Called by the derive for a
+/// field read `with` a parser of its own.
+#[doc(hidden)]
+pub fn collected<T>(parsed: Result<T, EnvStructError>, sink: &mut IssueSink) -> Option<T> {
+    match parsed {
+        Ok(value) => Some(value),
+        Err(err) => {
+            sink.push(BasicIssue::from(err));
+            None
+        }
     }
 }
 

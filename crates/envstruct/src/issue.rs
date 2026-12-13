@@ -1,0 +1,422 @@
+//! Collecting every issue of a parse instead of stopping at the first one.
+//!
+//! `safe_parse` reads every field, records what is wrong with each as an [`Issue`] and goes on, so
+//! a configuration with three mistakes shows all three at once. An issue never holds the variable's
+//! value: it may be a secret.
+//!
+//! Two attributes shape the result:
+//! - `#[env(gate)]` on a switch field: while the switch is off, the issues of its section are
+//!   softened to [`Severity::Warning`], since nothing reads the section, and the section is still
+//!   built, a field that failed taking `Default::default()`;
+//! - `#[env(refine = path)]` on a struct: a check across its fields, run once the struct is built,
+//!   that reports through a [`RefineCtx`].
+
+use crate::*;
+
+/// How much an issue weighs: an error fails the parse, a warning only reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Severity {
+    /// The configuration cannot be used.
+    Error,
+    /// The configuration is used; something in it has no effect or was ignored.
+    Warning,
+}
+
+/// One finding of a parse.
+///
+/// The library reads an issue only through these methods, never by downcasting it, so an
+/// application may record issues of its own type (see [`RefineCtx::push`]). Its cause, when it has
+/// one, is [`std::error::Error::source`].
+pub trait Issue: std::error::Error + Send + Sync + 'static {
+    /// The full name of the variable the issue is about.
+    fn var(&self) -> &str;
+
+    /// A stable machine-readable word for the kind of issue, e.g. `missing`, `invalid`.
+    fn code(&self) -> &str;
+
+    /// Whether the issue fails the parse.
+    fn severity(&self) -> Severity;
+}
+
+/// The issues of one parse, in the order they were found.
+pub type Issues = Vec<Box<dyn Issue>>;
+
+/// Returns `true` if any of `issues` is an error.
+pub fn has_errors(issues: &[Box<dyn Issue>]) -> bool {
+    issues
+        .iter()
+        .any(|issue| issue.severity() == Severity::Error)
+}
+
+/// The kinds of [`BasicIssue`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BasicCode {
+    /// A variable with no default is not set.
+    Missing,
+    /// A variable's value does not parse.
+    Invalid,
+    /// A field's default does not parse: a fault of the program, never softened.
+    InvalidDefault,
+    /// A variable's value is not valid unicode.
+    NotUnicode,
+    /// A map's key does not parse.
+    InvalidKey,
+    /// A variable under the configuration's namespace that no field reads.
+    Unknown,
+    /// A variable that has no effect without another one, named here.
+    Ignored {
+        /// The variable it needs.
+        without: String,
+    },
+}
+
+impl BasicCode {
+    /// The word [`Issue::code`] returns for this kind.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            BasicCode::Missing => "missing",
+            BasicCode::Invalid => "invalid",
+            BasicCode::InvalidDefault => "invalid_default",
+            BasicCode::NotUnicode => "not_unicode",
+            BasicCode::InvalidKey => "invalid_key",
+            BasicCode::Unknown => "unknown",
+            BasicCode::Ignored { .. } => "ignored",
+        }
+    }
+}
+
+/// The library's own issue: what the derive, the parse types and [`EnvStructIssues::unknown_vars`]
+/// find.
+#[derive(Debug)]
+pub struct BasicIssue {
+    var: String,
+    code: BasicCode,
+    severity: Severity,
+    source: Option<BoxError>,
+}
+
+impl BasicIssue {
+    /// An issue about `var`, with no cause.
+    pub fn new(var: impl Into<String>, code: BasicCode, severity: Severity) -> Self {
+        Self {
+            var: var.into(),
+            code,
+            severity,
+            source: None,
+        }
+    }
+
+    /// A warning that `var` is set but has no effect while `without` is not.
+    pub fn ignored(var: impl Into<String>, without: impl Into<String>) -> Self {
+        Self::new(
+            var,
+            BasicCode::Ignored {
+                without: without.into(),
+            },
+            Severity::Warning,
+        )
+    }
+
+    /// The same issue with `source` as its cause.
+    pub fn with_source(mut self, source: impl Into<BoxError>) -> Self {
+        self.source = Some(source.into());
+        self
+    }
+
+    /// The kind of the issue.
+    pub fn kind(&self) -> &BasicCode {
+        &self.code
+    }
+}
+
+impl std::fmt::Display for BasicIssue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let var = &self.var;
+        match &self.code {
+            BasicCode::Missing => write!(f, "`{var}` is not set"),
+            BasicCode::Invalid => write!(f, "`{var}` does not parse"),
+            BasicCode::InvalidDefault => write!(f, "the default of `{var}` does not parse"),
+            BasicCode::NotUnicode => write!(f, "`{var}` is not valid unicode"),
+            BasicCode::InvalidKey => write!(f, "`{var}` is not a valid key"),
+            BasicCode::Unknown => write!(f, "`{var}` is read by no setting"),
+            BasicCode::Ignored { without } => {
+                write!(f, "`{var}` has no effect while `{without}` is not set")
+            }
+        }
+    }
+}
+
+impl std::error::Error for BasicIssue {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.source
+            .as_deref()
+            .map(|source| source as &(dyn std::error::Error + 'static))
+    }
+}
+
+impl Issue for BasicIssue {
+    fn var(&self) -> &str {
+        &self.var
+    }
+
+    fn code(&self) -> &str {
+        self.code.as_str()
+    }
+
+    fn severity(&self) -> Severity {
+        self.severity
+    }
+}
+
+/// The value is dropped: it may be a secret.
+impl From<EnvStructError> for BasicIssue {
+    fn from(err: EnvStructError) -> Self {
+        match err {
+            EnvStructError::ParseEnvError {
+                var_name, source, ..
+            } => Self::new(var_name, BasicCode::Invalid, Severity::Error).with_source(source),
+            EnvStructError::ParseDefaultError {
+                var_name, source, ..
+            } => {
+                Self::new(var_name, BasicCode::InvalidDefault, Severity::Error).with_source(source)
+            }
+            EnvStructError::MissingEnvVar(var_name) => {
+                Self::new(var_name, BasicCode::Missing, Severity::Error)
+            }
+            EnvStructError::InvalidKeyFormat(var_name) => {
+                Self::new(var_name, BasicCode::InvalidKey, Severity::Error)
+            }
+            EnvStructError::InvalidVarFormat(var_name) => {
+                Self::new(var_name, BasicCode::NotUnicode, Severity::Error)
+            }
+        }
+    }
+}
+
+/// An error recorded while its section was switched off: a warning, its original issue the cause.
+#[derive(Debug)]
+pub struct Softened {
+    inner: Box<dyn Issue>,
+    gate: String,
+}
+
+impl Softened {
+    /// The issue as it was recorded.
+    pub fn inner(&self) -> &dyn Issue {
+        &*self.inner
+    }
+
+    /// The switch that turned the section off.
+    pub fn gate(&self) -> &str {
+        &self.gate
+    }
+}
+
+impl std::fmt::Display for Softened {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "`{}` is ignored while `{}` turns its section off",
+            self.inner.var(),
+            self.gate
+        )
+    }
+}
+
+impl std::error::Error for Softened {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&*self.inner)
+    }
+}
+
+impl Issue for Softened {
+    fn var(&self) -> &str {
+        self.inner.var()
+    }
+
+    fn code(&self) -> &str {
+        self.inner.code()
+    }
+
+    fn severity(&self) -> Severity {
+        Severity::Warning
+    }
+}
+
+/// A switch for `#[env(gate)]`: `bool` is off at `false`, `Option<T>` when it holds an off `T`, so
+/// an unset `Option<bool>` is not off.
+pub trait Gate {
+    /// Whether the switch turns its section off.
+    fn is_off(&self) -> bool;
+}
+
+impl Gate for bool {
+    fn is_off(&self) -> bool {
+        !*self
+    }
+}
+
+impl<T: Gate> Gate for Option<T> {
+    fn is_off(&self) -> bool {
+        self.as_ref().is_some_and(Gate::is_off)
+    }
+}
+
+/// Where a parse records its issues.
+///
+/// It also knows which variables lie in a section switched off, so an error about one of them is
+/// softened when it is recorded, whoever records it: the field's own parse, or a `refine` of an
+/// enclosing struct.
+#[derive(Debug, Default)]
+pub struct IssueSink {
+    issues: Issues,
+    inactive: Vec<Inactive>,
+}
+
+#[derive(Debug)]
+struct Inactive {
+    /// A variable name, or a map's `PREFIX_*` pattern.
+    name: String,
+    gate: String,
+}
+
+/// Whether the field name `pattern` reads `var`: a map's `PREFIX_*` reads every name under its
+/// prefix.
+fn reads(pattern: &str, var: &str) -> bool {
+    match pattern.strip_suffix('*') {
+        Some(prefix) => var.starts_with(prefix),
+        None => pattern == var,
+    }
+}
+
+impl IssueSink {
+    /// An empty sink.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Records `issue`.
+    pub fn push(&mut self, issue: impl Issue) {
+        self.push_boxed(Box::new(issue));
+    }
+
+    /// Records `issue`; an error about a variable of a section switched off is recorded as
+    /// [`Softened`]. A default that does not parse is a fault of the program and stays an
+    /// error.
+    pub fn push_boxed(&mut self, issue: Box<dyn Issue>) {
+        let softens = issue.severity() == Severity::Error
+            && issue.code() != BasicCode::InvalidDefault.as_str();
+        let gate = self
+            .inactive
+            .iter()
+            .find(|inactive| softens && reads(&inactive.name, issue.var()))
+            .map(|inactive| inactive.gate.clone());
+        match gate {
+            Some(gate) => self.issues.push(Box::new(Softened { inner: issue, gate })),
+            None => self.issues.push(issue),
+        }
+    }
+
+    /// Marks the variables of `entries` but `gates` as switched off by `gate`. Called by the
+    /// derive.
+    #[doc(hidden)]
+    pub fn mark_inactive(&mut self, entries: Vec<EnvEntry>, gates: &[String], gate: &str) {
+        let inactive = entries
+            .into_iter()
+            .filter(|entry| !gates.contains(&entry.name))
+            .map(|entry| Inactive {
+                name: entry.name,
+                gate: gate.to_owned(),
+            });
+        self.inactive.extend(inactive);
+    }
+
+    /// The issues recorded so far.
+    pub fn issues(&self) -> &[Box<dyn Issue>] {
+        &self.issues
+    }
+
+    /// The issues recorded, in order.
+    pub fn into_issues(self) -> Issues {
+        self.issues
+    }
+}
+
+/// What a `#[env(refine = path)]` check reports through.
+///
+/// The check has the signature `fn(&Self, &mut RefineCtx<'_>)` and runs once the struct is built,
+/// with every field parsed; a struct with a field that failed is not built, and its check does not
+/// run.
+pub struct RefineCtx<'a> {
+    prefix: &'a str,
+    sink: &'a mut IssueSink,
+}
+
+impl<'a> RefineCtx<'a> {
+    /// A context for the struct read under `prefix`. Called by the derive.
+    #[doc(hidden)]
+    pub fn new(prefix: &'a str, sink: &'a mut IssueSink) -> Self {
+        Self { prefix, sink }
+    }
+
+    /// The prefix the struct was read under.
+    pub fn prefix(&self) -> &str {
+        self.prefix
+    }
+
+    /// The full name of `name` under the struct's prefix, as the parse builds it: `domain` under
+    /// `APP_S3` is `APP_S3_DOMAIN`.
+    pub fn var(&self, name: &str) -> String {
+        concat_env_name(self.prefix, name)
+    }
+
+    /// Records `issue`; an error about a variable of a section switched off is softened.
+    pub fn push(&mut self, issue: impl Issue) {
+        self.sink.push(issue);
+    }
+}
+
+/// Parsing that collects every issue, for every type the derive implements.
+pub trait EnvStructIssues: EnvParseNested {
+    /// Parses every field of `vars` under `prefix`, recording each issue and going on.
+    ///
+    /// Returns the value only when no issue is an error, with every issue found, warnings included.
+    fn safe_parse(vars: &EnvVars, prefix: impl AsRef<str>) -> (Option<Self>, Issues)
+    where
+        Self: Sized,
+    {
+        let mut sink = IssueSink::new();
+        let value = Self::collect_from_env_vars(vars, prefix, None, &mut sink);
+        let issues = sink.into_issues();
+        let value = value.filter(|_| !has_errors(&issues));
+        (value, issues)
+    }
+
+    /// The variables of `vars` whose name starts with `namespace` and that no field under `prefix`
+    /// reads, each a [`BasicCode::Unknown`] warning. A map's `PREFIX_*` reads every name under
+    /// its prefix.
+    ///
+    /// # Errors
+    ///
+    /// Returns an `EnvStructError` if the fields' names cannot be listed.
+    fn unknown_vars(
+        vars: &EnvVars,
+        prefix: impl AsRef<str>,
+        namespace: &str,
+    ) -> Result<Vec<BasicIssue>, EnvStructError> {
+        let known: Vec<String> = Self::get_env_entries(prefix, None)?
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect();
+        let unknown = vars
+            .vars_os()
+            .map(|(name, _)| name.to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(namespace))
+            .filter(|name| !known.iter().any(|pattern| reads(pattern, name)))
+            .map(|name| BasicIssue::new(name, BasicCode::Unknown, Severity::Warning))
+            .collect();
+        Ok(unknown)
+    }
+}
+
+impl<T: EnvParseNested> EnvStructIssues for T {}

@@ -117,6 +117,28 @@ pub trait EnvParseNested {
         Self::parse_from_env_var(var_name, default)
     }
 
+    /// Parses the variables of `vars` like `parse_from_env_vars`, recording every failure in `sink`
+    /// and going on instead of stopping at the first.
+    ///
+    /// The derive implements this method field by field. The default implementation is for types
+    /// implemented by hand: it records the one failure `parse_from_env_vars` returns.
+    ///
+    /// # Returns
+    ///
+    /// The value, or `None` when a failure was recorded.
+    fn collect_from_env_vars(
+        vars: &EnvVars,
+        var_name: impl AsRef<str>,
+        default: Option<&str>,
+        sink: &mut IssueSink,
+    ) -> Option<Self>
+    where
+        Self: Sized,
+    {
+        let parsed = Self::parse_from_env_vars(vars, var_name, default);
+        collected(parsed, sink)
+    }
+
     /// Retrieves the environment entries with a specified prefix and optional default value.
     ///
     /// # Arguments
@@ -166,6 +188,27 @@ impl<T: EnvParseNested> EnvParseNested for Option<T> {
         Ok(Some(T::parse_from_env_vars(vars, var_name, default)?))
     }
 
+    fn collect_from_env_vars(
+        vars: &EnvVars,
+        var_name: impl AsRef<str>,
+        default: Option<&str>,
+        sink: &mut IssueSink,
+    ) -> Option<Self>
+    where
+        Self: Sized,
+    {
+        let var_name = var_name.as_ref();
+        let entries = T::get_env_entries(var_name, default);
+        let entries = collected(entries, sink)?;
+        if !entries
+            .iter()
+            .any(|entry| vars.var_os(&entry.name).is_some())
+        {
+            return Some(None);
+        }
+        T::collect_from_env_vars(vars, var_name, default, sink).map(Some)
+    }
+
     fn get_env_entries(
         prefix: impl AsRef<str>,
         default: Option<&str>,
@@ -205,6 +248,10 @@ macro_rules! implement_nested_t {
 
                 fn parse_from_env_vars(vars: &EnvVars, var_name: impl AsRef<str>, default: Option<&str>) -> Result<Self, EnvStructError> {
                     Ok(T::parse_from_env_vars(vars, var_name, default)?.into())
+                }
+
+                fn collect_from_env_vars(vars: &EnvVars, var_name: impl AsRef<str>, default: Option<&str>, sink: &mut IssueSink) -> Option<Self> {
+                    T::collect_from_env_vars(vars, var_name, default, sink).map(Into::into)
                 }
 
                 fn get_env_entries(

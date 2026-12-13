@@ -34,11 +34,14 @@ pub fn derive(input: TokenStream) -> TokenStream {
 
 /// Receiver for the `EnvStruct` derive input.
 #[derive(Debug, FromDeriveInput)]
-#[darling(attributes(EnvStruct), supports(any))]
+#[darling(attributes(env), supports(any))]
 struct EnvStructInputReceiver {
     ident: syn::Ident,
     generics: syn::Generics,
     data: ast::Data<(), EnvStructFieldReceiver>,
+    /// A check across the struct's fields, `fn(&Self, &mut envstruct::RefineCtx<'_>)`, run by
+    /// `collect_from_env_vars` once the struct is built.
+    refine: Option<syn::Path>,
 }
 
 /// Receiver for the fields of the `EnvStruct`.
@@ -54,6 +57,11 @@ struct EnvStructFieldReceiver {
     flatten: bool,
     #[darling(default)]
     skip: bool,
+    /// The field is a switch (`envstruct::Gate`): while it is off, the issues of the struct's
+    /// other variables are softened to warnings, and a field that failed takes
+    /// `Default::default()`.
+    #[darling(default)]
+    gate: bool,
 }
 
 impl EnvStructFieldReceiver {
@@ -121,10 +129,14 @@ impl ToTokens for EnvStructInputReceiver {
             ident,
             generics,
             data,
+            refine,
         } = self;
         let (imp, ty, where_clause) = generics.split_for_impl();
 
         let impl_block = match data {
+            ast::Data::Enum(_) if refine.is_some() => {
+                quote! { ::core::compile_error!("`#[env(refine = ...)]` applies to a struct, not an enum"); }
+            }
             ast::Data::Enum(_) => {
                 quote_spanned! {ty.span() =>
                     impl #imp ::envstruct::EnvParsePrimitive for #ident #ty #where_clause {
@@ -171,6 +183,8 @@ impl ToTokens for EnvStructInputReceiver {
                     })
                     .collect();
 
+                let collect_fn = collect_fn(fields, refine.as_ref());
+
                 quote! {
                     #[allow(clippy::useless_conversion)]
                     impl #imp ::envstruct::EnvParseNested for #ident #ty #where_clause {
@@ -187,11 +201,159 @@ impl ToTokens for EnvStructInputReceiver {
                         fn get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> std::result::Result<Vec<::envstruct::EnvEntry>, ::envstruct::EnvStructError> {
                             ::core::result::Result::Ok(vec![#( #inspect_exprs, )*].into_iter().flatten().collect())
                         }
+
+                        #collect_fn
                     }
                 }
             }
         };
 
         tokens.extend(impl_block);
+    }
+}
+
+/// Generates `collect_from_env_vars`: the gates are parsed first and decide whether the section is
+/// off; every other field is parsed with its issues recorded; the struct is built when every field
+/// parsed, or, while the section is off, with `Default::default()` for a field that failed;
+/// `refine` runs on the built struct.
+fn collect_fn(
+    fields: &ast::Fields<EnvStructFieldReceiver>,
+    refine: Option<&syn::Path>,
+) -> proc_macro2::TokenStream {
+    if let Some(field) = fields.iter().find(|field| field.skip && field.gate) {
+        return quote_spanned! {field.ty.span() =>
+            ::core::compile_error!("a `#[env(skip)]` field cannot be a `#[env(gate)]`");
+        };
+    }
+
+    let local = |index: usize| format_ident!("__envstruct_field_{}", index);
+    let parsed: Vec<_> = fields
+        .iter()
+        .enumerate()
+        .filter(|(_, field)| !field.skip)
+        .collect();
+    let parse_stmt = |index: usize, field: &EnvStructFieldReceiver| {
+        let local = local(index);
+        let ty = &field.ty;
+        let var_default = field.default_expr();
+        let var_name_expr = field.var_name_expr();
+        let parse = match &field.with {
+            Some(with) => quote_spanned! {with.span() =>
+                ::envstruct::collected(#with::parse_from_env_vars(vars, #var_name_expr, #var_default), sink)
+            },
+            None => {
+                let field_type = field.type_expr();
+                quote_spanned! {field.ty.span() =>
+                    #field_type::collect_from_env_vars(vars, #var_name_expr, #var_default, sink)
+                }
+            }
+        };
+        quote_spanned! {field.ty.span() =>
+            let #local: ::core::option::Option<#ty> = #parse.map(::core::convert::Into::into);
+        }
+    };
+
+    let gate_stmts: Vec<_> = parsed
+        .iter()
+        .filter(|(_, field)| field.gate)
+        .map(|(index, field)| parse_stmt(*index, field))
+        .collect();
+    let field_stmts: Vec<_> = parsed
+        .iter()
+        .filter(|(_, field)| !field.gate)
+        .map(|(index, field)| parse_stmt(*index, field))
+        .collect();
+
+    let names: Vec<_> = parsed
+        .iter()
+        .map(|(index, field)| field.name_exr(*index))
+        .collect();
+    let locals: Vec<_> = parsed.iter().map(|(index, _)| local(*index)).collect();
+    let skipped: Vec<_> = fields
+        .iter()
+        .enumerate()
+        .filter(|(_, field)| field.skip)
+        .map(|(index, field)| field.name_exr(index))
+        .collect();
+
+    let built = if locals.is_empty() {
+        quote! { Self { #( #skipped: ::core::default::Default::default(), )* } }
+    } else {
+        quote! {
+            {
+                let ( #( ::core::option::Option::Some(#locals), )* ) = ( #( #locals, )* ) else {
+                    return ::core::option::Option::None;
+                };
+                Self {
+                    #( #names: #locals, )*
+                    #( #skipped: ::core::default::Default::default(), )*
+                }
+            }
+        }
+    };
+
+    let gates: Vec<_> = parsed.iter().filter(|(_, field)| field.gate).collect();
+    let (off_stmts, this) = if gates.is_empty() {
+        (quote! {}, built)
+    } else {
+        let gate_checks: Vec<_> = gates
+            .iter()
+            .map(|(index, field)| {
+                let local = local(*index);
+                let var_name_expr = field.var_name_expr();
+                quote! {
+                    let __envstruct_name: ::std::string::String =
+                        ::core::convert::AsRef::<str>::as_ref(&#var_name_expr).to_owned();
+                    if __envstruct_off.is_none() && #local.as_ref().is_some_and(::envstruct::Gate::is_off) {
+                        __envstruct_off = ::core::option::Option::Some(__envstruct_name.clone());
+                    }
+                    __envstruct_gates.push(__envstruct_name);
+                }
+            })
+            .collect();
+        let off_stmts = quote! {
+            let mut __envstruct_gates: ::std::vec::Vec<::std::string::String> = ::std::vec::Vec::new();
+            let mut __envstruct_off: ::core::option::Option<::std::string::String> = ::core::option::Option::None;
+            #( #gate_checks )*
+            if let ::core::option::Option::Some(__envstruct_gate) = &__envstruct_off {
+                let entries = <Self as ::envstruct::EnvParseNested>::get_env_entries(__envstruct_prefix, default);
+                if let ::core::option::Option::Some(entries) = ::envstruct::collected(entries, sink) {
+                    sink.mark_inactive(entries, &__envstruct_gates, __envstruct_gate);
+                }
+            }
+        };
+        let this = quote! {
+            if __envstruct_off.is_some() {
+                Self {
+                    #( #names: #locals.unwrap_or_default(), )*
+                    #( #skipped: ::core::default::Default::default(), )*
+                }
+            } else #built
+        };
+        (off_stmts, this)
+    };
+
+    let refine_call = refine.map(|refine| {
+        quote_spanned! {refine.span() =>
+            #refine(&__envstruct_this, &mut ::envstruct::RefineCtx::new(__envstruct_prefix, sink));
+        }
+    });
+
+    quote! {
+        fn collect_from_env_vars(
+            vars: &::envstruct::EnvVars,
+            prefix: impl AsRef<str>,
+            default: ::core::option::Option<&str>,
+            sink: &mut ::envstruct::IssueSink,
+        ) -> ::core::option::Option<Self> {
+            let __envstruct_prefix: &str = ::core::convert::AsRef::<str>::as_ref(&prefix);
+            let _ = default;
+            #( #gate_stmts )*
+            #off_stmts
+            #( #field_stmts )*
+            let __envstruct_this = #this;
+            #refine_call
+            ::core::option::Option::Some(__envstruct_this)
+        }
     }
 }

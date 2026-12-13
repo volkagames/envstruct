@@ -66,6 +66,42 @@ let config = Config::with_prefix_from_vars("MY_APP", [
 
 `Config::from_vars(...)` does the same without a prefix. To reuse one set across calls, build an `EnvVars` and call `Config::parse_from_env_vars(&vars, "MY_APP", None)`.
 
+## Collecting every issue
+
+`Config::safe_parse(&vars, "MY_APP")` reads every field instead of stopping at the first failure, and returns the value with every issue it found, like zod's `safeParse`. The value is `Some` only when no issue is an error. An issue names its variable, a stable `code()` and a `severity()`; it never holds the variable's value, which may be a secret, and its cause is `std::error::Error::source`.
+
+```rust
+fn refine_ftps(env: &Ftps, ctx: &mut RefineCtx<'_>) {
+    if env.pasv_min > env.pasv_max {
+        let var = ctx.var("pasv_min"); // MY_APP_FTPS_PASV_MIN
+        ctx.push(BasicIssue::new(var, BasicCode::Invalid, Severity::Error));
+    }
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = refine_ftps)]
+pub struct Ftps {
+    #[env(flatten, gate)] // MY_APP_FTPS=false turns the section off
+    pub pin: Option<bool>,
+    #[env(default = 1)]
+    pub pasv_min: u16,
+    #[env(default = 2)]
+    pub pasv_max: u16,
+}
+
+let (config, issues) = Config::safe_parse(&vars, "MY_APP");
+for issue in &issues {
+    eprintln!("{:?} {}: {issue}", issue.severity(), issue.code());
+}
+```
+
+- `#[env(gate)]` marks a switch (`bool`, or `Option<bool>` where unset is on). While it is off, every error about a variable of its struct, a `refine`'s included, becomes a warning: nothing reads the section. The struct is still built, a field that failed taking `Default::default()`, so every field of a gated struct implements `Default`. A default that does not parse is a fault of the program and stays an error.
+- `#[env(refine = path)]` runs `fn(&Self, &mut RefineCtx<'_>)` once the struct is built: checks across fields, which report through the context. A struct with a field that failed is not built, and its check does not run.
+- `Issue` is a trait: an application records issues of its own type with `RefineCtx::push`. The library's own is `BasicIssue`.
+- `Config::unknown_vars(&vars, "MY_APP", "MY_APP_")` lists the variables under a namespace that no field reads.
+
+The fail-fast `parse_from_env_vars`, `with_prefix` and `from_vars` are unchanged: they stop at the first failure and run no `refine` and no `gate`.
+
 ## Features
 
 - Nested Structures: Parse environment variables into nested Rust structures.
@@ -94,6 +130,8 @@ let config = Config::with_prefix_from_vars("MY_APP", [
 - `name`: Name of the environment variable for a field.
 - `default`: Default value if the environment variable doesn't exist.
 - `flatten`: Ignore the field name when collecting the full name of an environment variable.
+- `gate`: The field switches its struct off; see "Collecting every issue".
+- `refine` (on the struct): A check across fields for `safe_parse`; see "Collecting every issue".
 - `with`: Custom parser for a field. The type provides `parse_from_env_vars(vars: &EnvVars, var_name, default)` and `get_env_entries(prefix, default)`, see `WithJson`.
 
 ## License
