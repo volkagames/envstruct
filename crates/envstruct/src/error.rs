@@ -83,4 +83,5 @@ impl EnvStructError {
 }
 
 /// The cause a secret variable's parse error carries instead of the parser's own.
-const SECRET_CAUSE: &str = "the parser's error is not shown: it may quote the secret value";
+pub(crate) const SECRET_CAUSE: &str =
+    "the parser's error is not shown: it may quote the secret value";

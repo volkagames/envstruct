@@ -108,14 +108,14 @@ pub trait EnvParsePrimitive {
     }
 }
 
-/// The value of `parsed`, or `None` with its failure recorded in `sink`, its value hidden inside a
-/// `#[env(secret)]` field. Called by the derive for a field read `with` a parser of its own.
+/// The value of `parsed`, or `None` with its failure recorded in `sink`. Called by the derive for a
+/// field read `with` a parser of its own.
 #[doc(hidden)]
 pub fn collected<T>(parsed: Result<T, EnvStructError>, sink: &mut IssueSink) -> Option<T> {
     match parsed {
         Ok(value) => Some(value),
         Err(err) => {
-            sink.push_error(err);
+            sink.push(BasicIssue::from(err));
             None
         }
     }
@@ -349,7 +349,7 @@ where
             .filter(|s| !s.is_empty())
             .map(|s| match s.split_once('=') {
                 Some((key, value)) => Ok((K::parse(key)?, V::parse(value)?)),
-                // the entry is not quoted: it may hold a secret
+                // the error shows the whole value, so the entry is not repeated here
                 None => Err(BoxError::from(
                     "an entry has no `=` between its key and value",
                 )),
@@ -371,7 +371,7 @@ where
             .filter(|s| !s.is_empty())
             .map(|s| match s.split_once('=') {
                 Some((key, value)) => Ok((K::parse(key)?, V::parse(value)?)),
-                // the entry is not quoted: it may hold a secret
+                // the error shows the whole value, so the entry is not repeated here
                 None => Err(BoxError::from(
                     "an entry has no `=` between its key and value",
                 )),
@@ -444,7 +444,7 @@ macro_rules! implement_non_zero {
     ($x:ty) => {
         impl EnvParsePrimitive for $x {
             fn parse(val: &str) -> Result<Self, BoxError> {
-                // std's `ParseIntError` does not quote the value, which may be a secret
+                // std's `ParseIntError` says what is wrong, and the error shows the value
                 let value: $x = val.parse()?;
                 Ok(value)
             }

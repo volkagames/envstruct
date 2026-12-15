@@ -190,3 +190,133 @@ fn a_softened_secret_stays_hidden() {
     assert_eq!(issues[0].value(), Some(SECRET_VALUE));
     assert!(!shown(&*issues[0]).contains("SECRET-"));
 }
+
+/// A parse type written by hand that records its failure with the public API only.
+#[derive(Debug)]
+struct Hand(u64);
+
+impl EnvParseNested for Hand {
+    fn parse_from_env_var(
+        var_name: impl AsRef<str>,
+        default: Option<&str>,
+    ) -> Result<Self, EnvStructError> {
+        Self::parse_from_env_vars(&EnvVars::process(), var_name, default)
+    }
+
+    fn parse_from_env_vars(
+        vars: &EnvVars,
+        var_name: impl AsRef<str>,
+        default: Option<&str>,
+    ) -> Result<Self, EnvStructError> {
+        Ok(Hand(u64::parse_from_env_vars(vars, var_name, default)?))
+    }
+
+    fn collect_from_env_vars(
+        vars: &EnvVars,
+        var_name: impl AsRef<str>,
+        default: Option<&str>,
+        sink: &mut IssueSink,
+    ) -> Option<Self> {
+        let parsed = Self::parse_from_env_vars(vars, var_name, default);
+        match parsed {
+            Ok(hand) => Some(hand),
+            Err(err) => {
+                sink.push(BasicIssue::from(err));
+                None
+            }
+        }
+    }
+
+    fn get_env_entries(
+        prefix: impl AsRef<str>,
+        default: Option<&str>,
+    ) -> Result<Vec<EnvEntry>, EnvStructError> {
+        u64::get_env_entries(prefix, default)
+    }
+}
+
+fn refine_vault(vault: &Vault, ctx: &mut RefineCtx<'_>) {
+    if vault.key.len() < 8 {
+        let issue = BasicIssue::new(ctx.var("key"), BasicCode::Invalid, Severity::Error)
+            .with_value(vault.key.clone());
+        ctx.push(issue);
+    }
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = refine_vault)]
+struct Vault {
+    key: String,
+}
+
+#[derive(EnvStruct, Debug)]
+struct Recorded {
+    #[env(secret)]
+    hand: Hand,
+    #[env(secret)]
+    vault: Vault,
+    plain: u16,
+}
+
+#[test]
+fn an_issue_recorded_by_hand_inside_a_secret_field_is_hidden() {
+    let vars = EnvVars::from([
+        ("APP_HAND", "SECRET-9"),
+        ("APP_VAULT_KEY", "SECRET"),
+        ("APP_PLAIN", "80a"),
+    ]);
+    let (_, issues) = Recorded::safe_parse(&vars, "APP");
+    let vars: Vec<_> = issues.iter().map(|issue| issue.var()).collect();
+    assert_eq!(vars, ["APP_HAND", "APP_VAULT_KEY", "APP_PLAIN"]);
+    for issue in &issues[..2] {
+        assert_eq!(issue.value(), Some(SECRET_VALUE), "{}", issue.var());
+        assert_eq!(issue.code(), "invalid");
+        let text = shown(&**issue);
+        assert!(
+            !text.contains("SECRET-") && !text.contains("`SECRET`"),
+            "{text}"
+        );
+    }
+    // the control: past the secret fields a value is shown again
+    assert_eq!(issues[2].value(), Some("80a"));
+}
+
+#[derive(EnvStruct, Debug)]
+struct Inner {
+    #[env(secret)]
+    a: u64,
+    b: u64,
+}
+
+#[derive(EnvStruct, Debug)]
+struct Layered {
+    #[env(secret)]
+    inner: Inner,
+    #[env(secret)]
+    maybe: Option<Creds>,
+    plain: u16,
+}
+
+#[test]
+fn a_secret_inside_a_secret_keeps_the_outer_one_hidden() {
+    let vars = EnvVars::from([
+        ("APP_INNER_A", "SECRET-10"),
+        ("APP_INNER_B", "SECRET-11"),
+        ("APP_MAYBE_USER", "admin"),
+        ("APP_MAYBE_PORT", "SECRET-12"),
+        ("APP_PLAIN", "80a"),
+    ]);
+    let (_, issues) = Layered::safe_parse(&vars, "APP");
+    let vars: Vec<_> = issues.iter().map(|issue| issue.var()).collect();
+    assert_eq!(
+        vars,
+        ["APP_INNER_A", "APP_INNER_B", "APP_MAYBE_PORT", "APP_PLAIN"]
+    );
+    // `b` is read after the inner secret `a` ends, still inside the outer one
+    for issue in &issues[..3] {
+        assert_eq!(issue.value(), Some(SECRET_VALUE), "{}", issue.var());
+        let text = shown(&**issue);
+        assert!(!text.contains("SECRET-"), "{text}");
+    }
+    assert_eq!(issues[3].value(), Some("80a"));
+}

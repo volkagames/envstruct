@@ -100,7 +100,7 @@ for issue in &issues {
 - `Issue` is a trait: an application records issues of its own type with `RefineCtx::push`. The library's own is `BasicIssue`.
 - `Config::unknown_vars(&vars, "MY_APP", "MY_APP_")` lists the variables under a namespace that no field reads.
 
-The fail-fast `parse_from_env_vars`, `with_prefix` and `from_vars` are unchanged: they stop at the first failure and run no `refine` and no `gate`.
+The fail-fast `parse_from_env_vars`, `with_prefix` and `from_vars` keep their behaviour: they stop at the first failure and run no `refine` and no `gate`.
 
 ## Secret variables
 
@@ -112,7 +112,7 @@ The fail-fast `parse_from_env_vars`, `with_prefix` and `from_vars` are unchanged
 | an issue of `safe_parse` | `value()` is `<secret>`; the cause is replaced the same way | the value and the parser's error |
 | the usage table | a default is shown as `"<secret>"` | the default |
 
-A variable not marked is shown everywhere, so mark every field that can hold a secret. An issue a `refine` records holds whatever the check puts in it, and the struct's own `Debug` is the application's.
+A variable not marked is shown everywhere, so mark every field that can hold a secret, and every field that reads the same variable: a variable read by any field not marked is shown. Inside a marked field an issue loses its value and cause whoever records it, a parse type written by hand or a `refine` of a struct below the field included. An issue the `refine` of an enclosing struct records holds whatever the check puts in it, and the struct's own `Debug` is the application's.
 
 ## Features
 

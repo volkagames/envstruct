@@ -194,7 +194,8 @@ impl Issue for BasicIssue {
     }
 }
 
-/// The value is kept: a `#[env(secret)]` variable's error holds [`SECRET_VALUE`] by then.
+/// The value is kept; recorded inside a `#[env(secret)]` field, it is hidden by the
+/// [`IssueSink`].
 impl From<EnvStructError> for BasicIssue {
     fn from(err: EnvStructError) -> Self {
         match err {
@@ -222,6 +223,75 @@ impl From<EnvStructError> for BasicIssue {
                 Self::new(var_name, BasicCode::NotUnicode, Severity::Error)
             }
         }
+    }
+}
+
+/// An issue recorded inside a `#[env(secret)]` field: its variable, code and severity, with
+/// [`SECRET_VALUE`] for a value and a fixed cause; the original, which may quote the value, is
+/// dropped.
+#[derive(Debug)]
+struct Hidden {
+    var: String,
+    code: String,
+    severity: Severity,
+}
+
+impl Hidden {
+    fn of(issue: &dyn Issue) -> Self {
+        Self {
+            var: issue.var().to_owned(),
+            code: issue.code().to_owned(),
+            severity: issue.severity(),
+        }
+    }
+}
+
+impl std::fmt::Display for Hidden {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let var = &self.var;
+        if self.code == BasicCode::Invalid.as_str() {
+            write!(f, "`{var}`: value `{SECRET_VALUE}` does not parse")
+        } else if self.code == BasicCode::InvalidDefault.as_str() {
+            write!(f, "`{var}`: default `{SECRET_VALUE}` does not parse")
+        } else {
+            write!(f, "`{var}`: {} (the value is secret)", self.code)
+        }
+    }
+}
+
+/// The cause of a [`Hidden`] issue, in place of the parser's error.
+#[derive(Debug)]
+struct SecretCause;
+
+impl std::fmt::Display for SecretCause {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(SECRET_CAUSE)
+    }
+}
+
+impl std::error::Error for SecretCause {}
+
+impl std::error::Error for Hidden {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&SecretCause)
+    }
+}
+
+impl Issue for Hidden {
+    fn var(&self) -> &str {
+        &self.var
+    }
+
+    fn code(&self) -> &str {
+        &self.code
+    }
+
+    fn severity(&self) -> Severity {
+        self.severity
+    }
+
+    fn value(&self) -> Option<&str> {
+        Some(SECRET_VALUE)
     }
 }
 
@@ -345,7 +415,16 @@ impl IssueSink {
     /// Records `issue`; an error about a variable of a section switched off is recorded as
     /// [`Softened`]. A default that does not parse is a fault of the program and stays an
     /// error.
+    ///
+    /// Inside a `#[env(secret)]` field an issue with a value or a cause is recorded without
+    /// them, whoever records it: the derive, a parse type written by hand, or a `refine` of a
+    /// struct below the field.
     pub fn push_boxed(&mut self, issue: Box<dyn Issue>) {
+        let issue = if self.secret > 0 && (issue.value().is_some() || issue.source().is_some()) {
+            Box::new(Hidden::of(&*issue))
+        } else {
+            issue
+        };
         let softens = issue.severity() == Severity::Error
             && issue.code() != BasicCode::InvalidDefault.as_str()
             && !self.shared.iter().any(|name| reads(name, issue.var()));
@@ -370,16 +449,6 @@ impl IssueSink {
     #[doc(hidden)]
     pub fn leave_secret(&mut self) {
         self.secret = self.secret.saturating_sub(1);
-    }
-
-    /// Records the failure of a parse; inside a `#[env(secret)]` field its value is hidden.
-    pub(crate) fn push_error(&mut self, err: EnvStructError) {
-        let err = if self.secret > 0 {
-            err.into_secret()
-        } else {
-            err
-        };
-        self.push(BasicIssue::from(err));
     }
 
     /// Marks the variables of `entries` but `gates` as switched off by `gate`. Called by the

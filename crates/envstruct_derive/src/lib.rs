@@ -267,9 +267,9 @@ fn collect_fn(
             quote! {
                 {
                     sink.enter_secret();
-                    let parsed = #parse;
+                    let __envstruct_parsed = #parse;
                     sink.leave_secret();
-                    parsed
+                    __envstruct_parsed
                 }
             }
         } else {
