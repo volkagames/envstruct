@@ -108,14 +108,14 @@ pub trait EnvParsePrimitive {
     }
 }
 
-/// The value of `parsed`, or `None` with its failure recorded in `sink`. Called by the derive for a
-/// field read `with` a parser of its own.
+/// The value of `parsed`, or `None` with its failure recorded in `sink`, its value hidden inside a
+/// `#[env(secret)]` field. Called by the derive for a field read `with` a parser of its own.
 #[doc(hidden)]
 pub fn collected<T>(parsed: Result<T, EnvStructError>, sink: &mut IssueSink) -> Option<T> {
     match parsed {
         Ok(value) => Some(value),
         Err(err) => {
-            sink.push(BasicIssue::from(err));
+            sink.push_error(err);
             None
         }
     }

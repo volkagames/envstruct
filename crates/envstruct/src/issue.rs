@@ -1,9 +1,10 @@
 //! Collecting every issue of a parse instead of stopping at the first one.
 //!
 //! `safe_parse` reads every field, records what is wrong with each as an [`Issue`] and goes on, so
-//! a configuration with three mistakes shows all three at once. An issue never holds the variable's
-//! value, which may be a secret; its cause is the parser's own error: the library's parsers do not
-//! quote the value, a parser of another crate (serde_json behind `EnvJson`) may.
+//! a configuration with three mistakes shows all three at once. An issue shows the value that does
+//! not parse, and its cause, the parser's own error, may quote it too. The value of a
+//! `#[env(secret)]` variable is shown nowhere: the issue holds [`SECRET_VALUE`] instead, and the
+//! parser's error is replaced.
 //!
 //! Two attributes shape the result:
 //! - `#[env(gate)]` on a switch field: while the switch is off, the issues of its section are
@@ -37,6 +38,12 @@ pub trait Issue: std::error::Error + Send + Sync + 'static {
 
     /// Whether the issue fails the parse.
     fn severity(&self) -> Severity;
+
+    /// The value the issue is about, when it has one: the value that does not parse, or
+    /// [`SECRET_VALUE`] for a `#[env(secret)]` variable.
+    fn value(&self) -> Option<&str> {
+        None
+    }
 }
 
 /// The issues of one parse, in the order they were found.
@@ -93,16 +100,18 @@ pub struct BasicIssue {
     var: String,
     code: BasicCode,
     severity: Severity,
+    value: Option<String>,
     source: Option<BoxError>,
 }
 
 impl BasicIssue {
-    /// An issue about `var`, with no cause.
+    /// An issue about `var`, with no value and no cause.
     pub fn new(var: impl Into<String>, code: BasicCode, severity: Severity) -> Self {
         Self {
             var: var.into(),
             code,
             severity,
+            value: None,
             source: None,
         }
     }
@@ -116,6 +125,12 @@ impl BasicIssue {
             },
             Severity::Warning,
         )
+    }
+
+    /// The same issue about `value`.
+    pub fn with_value(mut self, value: impl Into<String>) -> Self {
+        self.value = Some(value.into());
+        self
     }
 
     /// The same issue with `source` as its cause.
@@ -135,8 +150,14 @@ impl std::fmt::Display for BasicIssue {
         let var = &self.var;
         match &self.code {
             BasicCode::Missing => write!(f, "`{var}` is not set"),
-            BasicCode::Invalid => write!(f, "`{var}` does not parse"),
-            BasicCode::InvalidDefault => write!(f, "the default of `{var}` does not parse"),
+            BasicCode::Invalid => match &self.value {
+                Some(value) => write!(f, "`{var}`: value `{value}` does not parse"),
+                None => write!(f, "`{var}` does not parse"),
+            },
+            BasicCode::InvalidDefault => match &self.value {
+                Some(value) => write!(f, "`{var}`: default `{value}` does not parse"),
+                None => write!(f, "the default of `{var}` does not parse"),
+            },
             BasicCode::NotUnicode => write!(f, "`{var}` is not valid unicode"),
             BasicCode::InvalidKey => write!(f, "`{var}` is not a valid key"),
             BasicCode::Unknown => write!(f, "`{var}` is read by no setting"),
@@ -167,20 +188,30 @@ impl Issue for BasicIssue {
     fn severity(&self) -> Severity {
         self.severity
     }
+
+    fn value(&self) -> Option<&str> {
+        self.value.as_deref()
+    }
 }
 
-/// The value is dropped: it may be a secret.
+/// The value is kept: a `#[env(secret)]` variable's error holds [`SECRET_VALUE`] by then.
 impl From<EnvStructError> for BasicIssue {
     fn from(err: EnvStructError) -> Self {
         match err {
             EnvStructError::ParseEnvError {
-                var_name, source, ..
-            } => Self::new(var_name, BasicCode::Invalid, Severity::Error).with_source(source),
+                var_name,
+                var_value,
+                source,
+            } => Self::new(var_name, BasicCode::Invalid, Severity::Error)
+                .with_value(var_value)
+                .with_source(source),
             EnvStructError::ParseDefaultError {
-                var_name, source, ..
-            } => {
-                Self::new(var_name, BasicCode::InvalidDefault, Severity::Error).with_source(source)
-            }
+                var_name,
+                var_value,
+                source,
+            } => Self::new(var_name, BasicCode::InvalidDefault, Severity::Error)
+                .with_value(var_value)
+                .with_source(source),
             EnvStructError::MissingEnvVar(var_name) => {
                 Self::new(var_name, BasicCode::Missing, Severity::Error)
             }
@@ -242,6 +273,10 @@ impl Issue for Softened {
     fn severity(&self) -> Severity {
         Severity::Warning
     }
+
+    fn value(&self) -> Option<&str> {
+        self.inner.value()
+    }
 }
 
 /// A switch for `#[env(gate)]`: `bool` is off at `false`, `Option<T>` when it holds an off `T`, so
@@ -275,6 +310,9 @@ pub struct IssueSink {
     /// Variables more than one field reads: an error about one is never softened, since a field
     /// outside the section switched off may be the one that reported it.
     shared: Vec<String>,
+    /// How many `#[env(secret)]` fields enclose the one being parsed: while any does, an error
+    /// recorded hides its value.
+    secret: usize,
 }
 
 #[derive(Debug)]
@@ -320,6 +358,28 @@ impl IssueSink {
             Some(gate) => self.issues.push(Box::new(Softened { inner: issue, gate })),
             None => self.issues.push(issue),
         }
+    }
+
+    /// Starts the parse of a `#[env(secret)]` field. Called by the derive.
+    #[doc(hidden)]
+    pub fn enter_secret(&mut self) {
+        self.secret += 1;
+    }
+
+    /// Ends the parse of a `#[env(secret)]` field. Called by the derive.
+    #[doc(hidden)]
+    pub fn leave_secret(&mut self) {
+        self.secret = self.secret.saturating_sub(1);
+    }
+
+    /// Records the failure of a parse; inside a `#[env(secret)]` field its value is hidden.
+    pub(crate) fn push_error(&mut self, err: EnvStructError) {
+        let err = if self.secret > 0 {
+            err.into_secret()
+        } else {
+            err
+        };
+        self.push(BasicIssue::from(err));
     }
 
     /// Marks the variables of `entries` but `gates` as switched off by `gate`. Called by the

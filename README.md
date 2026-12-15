@@ -68,7 +68,7 @@ let config = Config::with_prefix_from_vars("MY_APP", [
 
 ## Collecting every issue
 
-`Config::safe_parse(&vars, "MY_APP")` reads every field instead of stopping at the first failure, and returns the value with every issue it found, like zod's `safeParse`. The value is `Some` only when no issue is an error. An issue names its variable, a stable `code()` and a `severity()`; it never holds the variable's value, which may be a secret. Its cause, `std::error::Error::source`, is the parser's own error: the library's parsers do not quote the value, a parser of another crate (serde_json behind `EnvJson`) may.
+`Config::safe_parse(&vars, "MY_APP")` reads every field instead of stopping at the first failure, and returns the value with every issue it found, like zod's `safeParse`. The value is `Some` only when no issue is an error. An issue names its variable, a stable `code()`, a `severity()` and the `value()` that does not parse. Its cause, `std::error::Error::source`, is the parser's own error, which may quote the value too.
 
 ```rust
 fn refine_ftps(env: &Ftps, ctx: &mut RefineCtx<'_>) {
@@ -102,6 +102,18 @@ for issue in &issues {
 
 The fail-fast `parse_from_env_vars`, `with_prefix` and `from_vars` are unchanged: they stop at the first failure and run no `refine` and no `gate`.
 
+## Secret variables
+
+`#[env(secret)]` marks a field whose variables hold secrets; on a nested struct, a map or an `Option` it marks every variable below it. Their values are shown nowhere:
+
+| Where | A secret variable | Any other variable |
+|---|---|---|
+| `EnvStructError::ParseEnvError`, `ParseDefaultError` | `var_value` is `<secret>` (`SECRET_VALUE`); the parser's error, which may quote the value, is replaced | the value and the parser's error |
+| an issue of `safe_parse` | `value()` is `<secret>`; the cause is replaced the same way | the value and the parser's error |
+| the usage table | a default is shown as `"<secret>"` | the default |
+
+A variable not marked is shown everywhere, so mark every field that can hold a secret. An issue a `refine` records holds whatever the check puts in it, and the struct's own `Debug` is the application's.
+
 ## Features
 
 - Nested Structures: Parse environment variables into nested Rust structures.
@@ -132,6 +144,7 @@ The fail-fast `parse_from_env_vars`, `with_prefix` and `from_vars` are unchanged
 - `flatten`: Ignore the field name when collecting the full name of an environment variable.
 - `gate`: The field switches its struct off; see "Collecting every issue".
 - `refine` (on the struct): A check across fields for `safe_parse`; see "Collecting every issue".
+- `secret`: The field's variables hold secrets: their values are shown nowhere; see "Secret variables".
 - `with`: Custom parser for a field. The type provides `parse_from_env_vars(vars: &EnvVars, var_name, default)` and `get_env_entries(prefix, default)`, see `WithJson`.
 
 ## License

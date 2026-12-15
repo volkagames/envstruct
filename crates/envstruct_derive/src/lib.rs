@@ -62,6 +62,10 @@ struct EnvStructFieldReceiver {
     /// `Default::default()`.
     #[darling(default)]
     gate: bool,
+    /// The field's variables hold secrets: their values are shown nowhere, in an error, an issue
+    /// or the usage table.
+    #[darling(default)]
+    secret: bool,
 }
 
 impl EnvStructFieldReceiver {
@@ -160,6 +164,12 @@ impl ToTokens for EnvStructInputReceiver {
                              quote_spanned! {field.ty.span() =>
                                 #field_name: Default::default()
                             }
+                        } else if field.secret {
+                            quote_spanned! {field.ty.span() =>
+                                #field_name: #field_type::parse_from_env_vars(vars, #var_name_expr, #var_default)
+                                    .map_err(::envstruct::EnvStructError::into_secret)?
+                                    .into()
+                            }
                         } else {
                             quote_spanned! {field.ty.span() =>
                                 #field_name: #field_type::parse_from_env_vars(vars, #var_name_expr, #var_default)?.into()
@@ -176,9 +186,14 @@ impl ToTokens for EnvStructInputReceiver {
                         let field_type = field.type_expr();
                         let var_default = field.default_expr();
                         let var_name_expr = field.var_name_expr();
-
-                        quote_spanned! {field.ty.span() =>
+                        let entries = quote_spanned! {field.ty.span() =>
                             #field_type::get_env_entries(#var_name_expr, #var_default)?
+                        };
+
+                        if field.secret {
+                            quote! { ::envstruct::secret_entries(#entries) }
+                        } else {
+                            entries
                         }
                     })
                     .collect();
@@ -247,6 +262,18 @@ fn collect_fn(
                     #field_type::collect_from_env_vars(vars, #var_name_expr, #var_default, sink)
                 }
             }
+        };
+        let parse = if field.secret {
+            quote! {
+                {
+                    sink.enter_secret();
+                    let parsed = #parse;
+                    sink.leave_secret();
+                    parsed
+                }
+            }
+        } else {
+            parse
         };
         quote_spanned! {field.ty.span() =>
             let #local: ::core::option::Option<#ty> = #parse.map(::core::convert::Into::into);

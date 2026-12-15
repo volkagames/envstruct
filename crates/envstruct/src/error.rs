@@ -52,3 +52,35 @@ pub enum EnvStructError {
     #[error("{CAPTION}. Invalid environment value format `{0}`")]
     InvalidVarFormat(String),
 }
+
+/// Stands for the value of a `#[env(secret)]` variable wherever the value would be shown: an
+/// error, an issue, the usage table.
+pub const SECRET_VALUE: &str = "<secret>";
+
+impl EnvStructError {
+    /// The same error with the value of a `#[env(secret)]` variable hidden: the value, or the
+    /// default, becomes [`SECRET_VALUE`] and the parser's error, which may quote it, is replaced.
+    /// Called by the derive.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn into_secret(self) -> Self {
+        match self {
+            EnvStructError::ParseEnvError { var_name, .. } => EnvStructError::ParseEnvError {
+                var_name,
+                var_value: SECRET_VALUE.to_owned(),
+                source: SECRET_CAUSE.into(),
+            },
+            EnvStructError::ParseDefaultError { var_name, .. } => {
+                EnvStructError::ParseDefaultError {
+                    var_name,
+                    var_value: SECRET_VALUE.to_owned(),
+                    source: SECRET_CAUSE.into(),
+                }
+            }
+            other => other,
+        }
+    }
+}
+
+/// The cause a secret variable's parse error carries instead of the parser's own.
+const SECRET_CAUSE: &str = "the parser's error is not shown: it may quote the secret value";

@@ -9,6 +9,19 @@ pub struct EnvEntry {
     pub default: Option<String>,
 }
 
+/// The entries of a `#[env(secret)]` field: a default is shown as [`SECRET_VALUE`]. Called by the
+/// derive.
+#[doc(hidden)]
+pub fn secret_entries(entries: Vec<EnvEntry>) -> Vec<EnvEntry> {
+    entries
+        .into_iter()
+        .map(|entry| EnvEntry {
+            default: entry.default.map(|_| SECRET_VALUE.to_owned()),
+            ..entry
+        })
+        .collect()
+}
+
 /// A trait for generating usage information for environment variables.
 pub trait EnvStructUsage: EnvParseNested {
     /// Generates a usage table for environment variables without any prefix.

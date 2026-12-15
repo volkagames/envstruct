@@ -87,20 +87,20 @@ fn a_clean_parse_has_no_issues() {
 }
 
 #[derive(EnvStruct, Debug)]
-struct Secrets {
+struct Token {
     token: u64,
 }
 
 #[test]
-fn an_issue_never_holds_the_value() {
-    let vars = EnvVars::from([("APP_TOKEN", "s3cr3t-value")]);
-    let (_, issues) = Secrets::safe_parse(&vars, "APP");
+fn an_issue_shows_the_value_that_does_not_parse() {
+    let vars = EnvVars::from([("APP_TOKEN", "12x")]);
+    let (_, issues) = Token::safe_parse(&vars, "APP");
     assert_eq!(issues.len(), 1);
     let issue = &issues[0];
+    assert_eq!(issue.value(), Some("12x"));
+    assert_eq!(issue.to_string(), "`APP_TOKEN`: value `12x` does not parse");
     // the cause stays a link: the type's own refusal
     assert!(std::error::Error::source(&**issue).is_some());
-    let text = format!("{issue:?} {}", chain(&**issue).join(" / "));
-    assert!(!text.contains("s3cr3t"), "{text}");
 }
 
 fn refine_ftps(env: &Ftps, ctx: &mut RefineCtx<'_>) {
@@ -143,7 +143,10 @@ fn a_gate_off_softens_its_section_and_still_builds_it() {
     // the softened warning names the gate and keeps the original issue as its cause
     let messages = chain(&*issues[0]);
     assert!(messages[0].contains("`APP_FTPS`"), "{messages:?}");
-    assert_eq!(messages[1], "`APP_FTPS_PORT` does not parse");
+    assert_eq!(
+        messages[1],
+        "`APP_FTPS_PORT`: value `nowhere` does not parse"
+    );
 
     // every field parsed: the refine runs, and its error is softened too
     let vars = EnvVars::from([("APP_FTPS", "false"), ("APP_FTPS_PASV_MIN", "9")]);
@@ -319,31 +322,6 @@ fn the_fail_fast_parse_is_unchanged() {
         err,
         EnvStructError::ParseEnvError { var_name, .. } if var_name == "APP_PORT"
     ));
-}
-
-#[derive(EnvStruct, Debug)]
-struct Leaky {
-    count: Option<std::num::NonZeroU32>,
-    labels: Option<std::collections::HashMap<String, String>>,
-    tags: Option<std::collections::BTreeMap<String, String>>,
-}
-
-#[test]
-fn the_library_parsers_never_quote_the_value() {
-    let vars = EnvVars::from([
-        ("APP_COUNT", "hunter2"),
-        ("APP_LABELS", "team=core;s3cret"),
-        ("APP_TAGS", "s3cret"),
-    ]);
-    let (_, issues) = Leaky::safe_parse(&vars, "APP");
-    assert_eq!(issues.len(), 3, "{issues:?}");
-    for issue in &issues {
-        let text = format!("{issue:?} {}", chain(&**issue).join(" / "));
-        assert!(
-            !text.contains("hunter2") && !text.contains("s3cret"),
-            "{text}"
-        );
-    }
 }
 
 static REFINED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
