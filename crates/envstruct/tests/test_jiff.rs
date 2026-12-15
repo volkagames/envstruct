@@ -16,7 +16,7 @@ fn test_jiff_date_values() {
     #[derive(EnvStruct, Debug)]
     pub struct Config {
         pub timestamp: jiff::Timestamp,
-        pub zoned: jiff::Zoned,
+        pub zoned: jiff::ZonedDateTime,
         pub datetime: jiff::civil::DateTime,
         pub date: jiff::civil::Date,
         pub time: jiff::civil::Time,

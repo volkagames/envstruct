@@ -227,12 +227,12 @@ implement_primitive!(jiff::Timestamp); // "2024-01-01T00:00:00Z"
 
 // "2024-01-01T00:00:00+01:00[Europe/Berlin]" or a bare offset "2024-01-01T00:00:00+01:00"
 #[cfg(feature = "jiff")]
-impl EnvParsePrimitive for jiff::Zoned {
+impl EnvParsePrimitive for jiff::ZonedDateTime {
     fn parse(val: &str) -> Result<Self, BoxError> {
         let val = val.trim();
         let pieces = jiff::fmt::temporal::Pieces::parse(val)?;
 
-        // `Zoned::from_str` rejects anything without a time zone annotation, so
+        // `ZonedDateTime::from_str` rejects anything without a time zone annotation, so
         // fall back to a fixed zone built from the offset the value carries
         let Some(offset) = pieces.offset() else {
             if pieces.time_zone_annotation().is_some() {
@@ -252,7 +252,7 @@ impl EnvParsePrimitive for jiff::Zoned {
         Ok(pieces
             .date()
             .to_datetime(time)
-            .to_zoned(jiff::tz::TimeZone::fixed(offset))?)
+            .to_zoned_datetime(jiff::tz::TimeZone::fixed(offset))?)
     }
 }
 
