@@ -226,14 +226,17 @@ impl From<EnvStructError> for BasicIssue {
     }
 }
 
-/// An issue recorded inside a `#[env(secret)]` field: its variable, code and severity, with
-/// [`SECRET_VALUE`] for a value and a fixed cause; the original, which may quote the value, is
-/// dropped.
+/// An issue recorded inside a `#[env(secret)]` field. Only its variable, code and severity are
+/// kept, and its text is the library's own: the original's value, cause and text, any of which
+/// may quote the secret, are dropped. It has [`SECRET_VALUE`] for a value and a fixed cause where
+/// the original had them.
 #[derive(Debug)]
 struct Hidden {
     var: String,
     code: String,
     severity: Severity,
+    had_value: bool,
+    had_source: bool,
 }
 
 impl Hidden {
@@ -242,6 +245,8 @@ impl Hidden {
             var: issue.var().to_owned(),
             code: issue.code().to_owned(),
             severity: issue.severity(),
+            had_value: issue.value().is_some(),
+            had_source: issue.source().is_some(),
         }
     }
 }
@@ -249,17 +254,26 @@ impl Hidden {
 impl std::fmt::Display for Hidden {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let var = &self.var;
-        if self.code == BasicCode::Invalid.as_str() {
+        let code = self.code.as_str();
+        if code == BasicCode::Missing.as_str() {
+            write!(f, "`{var}` is not set")
+        } else if code == BasicCode::Invalid.as_str() && self.had_value {
             write!(f, "`{var}`: value `{SECRET_VALUE}` does not parse")
-        } else if self.code == BasicCode::InvalidDefault.as_str() {
+        } else if code == BasicCode::Invalid.as_str() {
+            write!(f, "`{var}` does not parse")
+        } else if code == BasicCode::InvalidDefault.as_str() && self.had_value {
             write!(f, "`{var}`: default `{SECRET_VALUE}` does not parse")
+        } else if code == BasicCode::InvalidDefault.as_str() {
+            write!(f, "the default of `{var}` does not parse")
+        } else if code == BasicCode::NotUnicode.as_str() {
+            write!(f, "`{var}` is not valid unicode")
         } else {
-            write!(f, "`{var}`: {} (the value is secret)", self.code)
+            write!(f, "`{var}`: {code}")
         }
     }
 }
 
-/// The cause of a [`Hidden`] issue, in place of the parser's error.
+/// The cause of a [`Hidden`] issue, in place of the original one.
 #[derive(Debug)]
 struct SecretCause;
 
@@ -273,7 +287,8 @@ impl std::error::Error for SecretCause {}
 
 impl std::error::Error for Hidden {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&SecretCause)
+        self.had_source
+            .then_some(&SecretCause as &(dyn std::error::Error + 'static))
     }
 }
 
@@ -291,7 +306,7 @@ impl Issue for Hidden {
     }
 
     fn value(&self) -> Option<&str> {
-        Some(SECRET_VALUE)
+        self.had_value.then_some(SECRET_VALUE)
     }
 }
 
@@ -416,11 +431,12 @@ impl IssueSink {
     /// [`Softened`]. A default that does not parse is a fault of the program and stays an
     /// error.
     ///
-    /// Inside a `#[env(secret)]` field an issue with a value or a cause is recorded without
-    /// them, whoever records it: the derive, a parse type written by hand, or a `refine` of a
-    /// struct below the field.
+    /// Inside a `#[env(secret)]` field every issue is recorded by its variable, code and severity
+    /// only, with the library's own text, whoever records it: the derive, a parse type written by
+    /// hand, or a `refine` of a struct below the field. Its value, cause and text may quote the
+    /// secret.
     pub fn push_boxed(&mut self, issue: Box<dyn Issue>) {
-        let issue = if self.secret > 0 && (issue.value().is_some() || issue.source().is_some()) {
+        let issue = if self.secret > 0 {
             Box::new(Hidden::of(&*issue))
         } else {
             issue
@@ -522,7 +538,8 @@ pub trait EnvStructIssues: EnvParseNested {
         let prefix = prefix.as_ref();
         let mut sink = IssueSink::new();
         let entries = Self::get_env_entries(prefix, None);
-        if let Some(entries) = collected(entries, &mut sink) {
+        let entries = collected(entries, &mut sink);
+        if let Some(entries) = entries {
             let mut names: Vec<String> = entries.into_iter().map(|entry| entry.name).collect();
             names.sort();
             let shared = names.windows(2).filter_map(|pair| match pair {

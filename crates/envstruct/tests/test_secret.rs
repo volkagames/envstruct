@@ -320,3 +320,162 @@ fn a_secret_inside_a_secret_keeps_the_outer_one_hidden() {
     }
     assert_eq!(issues[3].value(), Some("80a"));
 }
+
+/// An application's issue whose own text quotes the value, with no `value()` and no cause.
+#[derive(Debug)]
+struct TooShort {
+    var: String,
+    key: String,
+}
+
+impl std::fmt::Display for TooShort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "`{}`: key `{}` is too short", self.var, self.key)
+    }
+}
+
+impl std::error::Error for TooShort {}
+
+impl Issue for TooShort {
+    fn var(&self) -> &str {
+        &self.var
+    }
+
+    fn code(&self) -> &str {
+        "too_short"
+    }
+
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+}
+
+fn refine_lock(lock: &Lock, ctx: &mut RefineCtx<'_>) {
+    let var = ctx.var("key");
+    ctx.push(TooShort {
+        var: var.clone(),
+        key: lock.key.clone(),
+    });
+    ctx.push(
+        BasicIssue::new(var, BasicCode::Invalid, Severity::Warning)
+            .with_source(format!("rejected {}", lock.key)),
+    );
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = refine_lock)]
+struct Lock {
+    key: String,
+}
+
+#[derive(EnvStruct, Debug)]
+struct Locked {
+    #[env(secret)]
+    lock: Lock,
+    #[env(secret)]
+    missing: u64,
+}
+
+#[test]
+fn every_issue_inside_a_secret_field_has_the_library_text() {
+    let vars = EnvVars::from([("APP_LOCK_KEY", "SECRET-13")]);
+    let (_, issues) = Locked::safe_parse(&vars, "APP");
+    for issue in &issues {
+        let text = shown(&**issue);
+        assert!(!text.contains("SECRET-"), "{text}");
+    }
+    let summary: Vec<_> = issues
+        .iter()
+        .map(|issue| {
+            (
+                issue.var(),
+                issue.code(),
+                issue.value(),
+                std::error::Error::source(&**issue).is_some(),
+                issue.to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            // the application's own text quoted the value: replaced, its code kept
+            (
+                "APP_LOCK_KEY",
+                "too_short",
+                None,
+                false,
+                "`APP_LOCK_KEY`: too_short".to_owned()
+            ),
+            // a cause and no value: the cause is replaced, no value is made up
+            (
+                "APP_LOCK_KEY",
+                "invalid",
+                None,
+                true,
+                "`APP_LOCK_KEY` does not parse".to_owned()
+            ),
+            // neither: it reads as it did
+            (
+                "APP_MISSING",
+                "missing",
+                None,
+                false,
+                "`APP_MISSING` is not set".to_owned()
+            ),
+        ]
+    );
+}
+
+/// A parse type written by hand whose entries cannot be listed: its error quotes a default.
+#[derive(Debug)]
+struct BadEntries(u64);
+
+impl EnvParseNested for BadEntries {
+    fn parse_from_env_var(
+        var_name: impl AsRef<str>,
+        default: Option<&str>,
+    ) -> Result<Self, EnvStructError> {
+        Self::parse_from_env_vars(&EnvVars::process(), var_name, default)
+    }
+
+    fn parse_from_env_vars(
+        vars: &EnvVars,
+        var_name: impl AsRef<str>,
+        default: Option<&str>,
+    ) -> Result<Self, EnvStructError> {
+        Ok(BadEntries(u64::parse_from_env_vars(
+            vars, var_name, default,
+        )?))
+    }
+
+    fn get_env_entries(
+        prefix: impl AsRef<str>,
+        _default: Option<&str>,
+    ) -> Result<Vec<EnvEntry>, EnvStructError> {
+        Err(EnvStructError::ParseDefaultError {
+            var_name: prefix.as_ref().to_owned(),
+            var_value: "SECRET-14".to_owned(),
+            source: "SECRET-14 is no number".into(),
+        })
+    }
+}
+
+#[derive(EnvStruct, Debug)]
+struct Listed {
+    #[env(secret)]
+    bad: BadEntries,
+}
+
+#[test]
+fn an_entries_error_of_a_secret_field_is_hidden() {
+    let err = Listed::usage_with_prefix("APP").unwrap_err();
+    assert!(!shown(&err).contains("SECRET-"), "{err:?}");
+
+    let (_, issues) = Listed::safe_parse(&EnvVars::from([("APP_BAD", "1")]), "APP");
+    assert!(!issues.is_empty());
+    for issue in &issues {
+        let text = shown(&**issue);
+        assert!(!text.contains("SECRET-"), "{text}");
+    }
+}

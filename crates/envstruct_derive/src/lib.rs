@@ -186,14 +186,17 @@ impl ToTokens for EnvStructInputReceiver {
                         let field_type = field.type_expr();
                         let var_default = field.default_expr();
                         let var_name_expr = field.var_name_expr();
-                        let entries = quote_spanned! {field.ty.span() =>
-                            #field_type::get_env_entries(#var_name_expr, #var_default)?
-                        };
-
                         if field.secret {
-                            quote! { ::envstruct::secret_entries(#entries) }
+                            quote_spanned! {field.ty.span() =>
+                                ::envstruct::secret_entries(
+                                    #field_type::get_env_entries(#var_name_expr, #var_default)
+                                        .map_err(::envstruct::EnvStructError::into_secret)?
+                                )
+                            }
                         } else {
-                            entries
+                            quote_spanned! {field.ty.span() =>
+                                #field_type::get_env_entries(#var_name_expr, #var_default)?
+                            }
                         }
                     })
                     .collect();
@@ -344,7 +347,8 @@ fn collect_fn(
             #( #gate_checks )*
             if let ::core::option::Option::Some(__envstruct_gate) = &__envstruct_off {
                 let entries = <Self as ::envstruct::EnvParseNested>::get_env_entries(__envstruct_prefix, default);
-                if let ::core::option::Option::Some(entries) = ::envstruct::collected(entries, sink) {
+                let entries = ::envstruct::collected(entries, sink);
+                if let ::core::option::Option::Some(entries) = entries {
                     sink.mark_inactive(entries, &__envstruct_gates, __envstruct_gate);
                 }
             }
