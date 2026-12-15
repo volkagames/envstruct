@@ -48,7 +48,7 @@ url = { version = "2", optional = true }
 serde = { version = "1", features = ["derive"] }
 serial_test = "4.0"
 strum = { version = "0.28", features = ["derive"] }
-trybuild = "1.0.121"
+trybuild = "1.0.127"
 
 [[example]]
 name = "usage"
