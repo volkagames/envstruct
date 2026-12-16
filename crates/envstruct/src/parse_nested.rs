@@ -180,10 +180,8 @@ impl<T: EnvParseNested> EnvParseNested for Option<T> {
 
         // Defining any environment variable of optional type makes the field required
         // otherwise it is None.
-        if !T::get_env_entries(var_name, default)?
-            .iter()
-            .any(|entry| vars.var_os(&entry.name).is_some())
-        {
+        let entries = T::get_env_entries(var_name, default)?;
+        if !entries.iter().any(|entry| vars.any_read_by(&entry.name)) {
             return Ok(None);
         }
 
@@ -202,10 +200,7 @@ impl<T: EnvParseNested> EnvParseNested for Option<T> {
         let var_name = var_name.as_ref();
         let entries = T::get_env_entries(var_name, default);
         let entries = collected(entries, sink)?;
-        if !entries
-            .iter()
-            .any(|entry| vars.var_os(&entry.name).is_some())
-        {
+        if !entries.iter().any(|entry| vars.any_read_by(&entry.name)) {
             return Some(None);
         }
         T::collect_from_env_vars(vars, var_name, default, sink).map(Some)

@@ -121,8 +121,8 @@ pub fn collected<T>(parsed: Result<T, EnvStructError>, sink: &mut IssueSink) -> 
     }
 }
 
-/// Parses the fetched `value` of `var_name`, falling back to `default` when the
-/// variable is not set.
+/// Parses the fetched `value` of `var_name`, falling back to `default` only when the
+/// variable is not set: a value that is not valid unicode is an error, never replaced.
 pub(crate) fn parse_var<T>(
     var_name: &str,
     value: Result<String, std::env::VarError>,
@@ -135,20 +135,16 @@ pub(crate) fn parse_var<T>(
             var_value: value,
             source: e,
         }),
-        Err(e) => match default {
+        Err(std::env::VarError::NotUnicode(_)) => {
+            Err(EnvStructError::InvalidVarFormat(var_name.to_owned()))
+        }
+        Err(std::env::VarError::NotPresent) => match default {
             Some(default) => parse(default).map_err(|e| EnvStructError::ParseDefaultError {
                 var_name: var_name.to_owned(),
                 var_value: default.to_owned(),
                 source: e,
             }),
-            None => match e {
-                std::env::VarError::NotPresent => {
-                    Err(EnvStructError::MissingEnvVar(var_name.to_owned()))
-                }
-                std::env::VarError::NotUnicode(_) => {
-                    Err(EnvStructError::InvalidVarFormat(var_name.to_owned()))
-                }
-            },
+            None => Err(EnvStructError::MissingEnvVar(var_name.to_owned())),
         },
     }
 }

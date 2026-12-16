@@ -75,6 +75,28 @@ impl EnvVars {
             Source::Fixed(vars) => Box::new(vars.iter().map(|(k, v)| (k.clone(), v.clone()))),
         }
     }
+
+    /// Whether any variable is set that the field name `pattern` reads: a map's `PREFIX_*` reads
+    /// every name under its prefix, a plain name only itself.
+    ///
+    /// A name that is not valid unicode is matched through its lossy form, so one under a map's
+    /// prefix counts as set and the map reports it.
+    pub(crate) fn any_read_by(&self, pattern: &str) -> bool {
+        if !pattern.ends_with('*') {
+            return self.var_os(pattern).is_some();
+        }
+        self.vars_os()
+            .any(|(name, _)| reads(pattern, &name.to_string_lossy()))
+    }
+}
+
+/// Whether the field name `pattern` reads `var`: a map's `PREFIX_*` reads every name under its
+/// prefix.
+pub(crate) fn reads(pattern: &str, var: &str) -> bool {
+    match pattern.strip_suffix('*') {
+        Some(prefix) => var.starts_with(prefix),
+        None => pattern == var,
+    }
 }
 
 impl<K: Into<OsString>, V: Into<OsString>> FromIterator<(K, V)> for EnvVars {
