@@ -328,8 +328,8 @@ fn collect_fn(
     };
 
     let gates: Vec<_> = parsed.iter().filter(|(_, field)| field.gate).collect();
-    let (off_stmts, this, defaulted, switch_off) = if gates.is_empty() {
-        (quote! {}, built, quote! {}, quote! {})
+    let (off_stmts, this, defaulted, switch_off_failed, switch_off_parsed) = if gates.is_empty() {
+        (quote! {}, built, quote! {}, quote! {}, quote! {})
     } else {
         let gate_checks: Vec<_> = gates
             .iter()
@@ -382,7 +382,10 @@ fn collect_fn(
                     ::std::string::String,
                     ::std::string::String,
                 )>>::from_iter(::core::iter::empty());
+                let __envstruct_stand_ins = sink.mark();
                 #( #stand_ins )*
+                // a stand-in parsing a default the field already failed on repeats its error
+                sink.drop_repeats(__envstruct_mark, __envstruct_stand_ins);
                 #built
             } else {
                 #built
@@ -393,14 +396,34 @@ fn collect_fn(
                 sink.mark_defaulted();
             }
         };
-        let switch_off = quote! {
-            if let ::core::option::Option::Some(__envstruct_gate) = &__envstruct_off {
-                let __envstruct_entries = <Self as ::envstruct::EnvParseNested>::get_env_entries(__envstruct_prefix, default);
-                let __envstruct_entries = ::envstruct::collected(__envstruct_entries, sink).unwrap_or_default();
-                sink.switch_off(__envstruct_mark, __envstruct_entries, &__envstruct_gates, __envstruct_gate);
+        // Switches off what the section recorded since its mark. A section with a field that failed
+        // is switched off before its stand-ins are built, so a stand-in that cannot be
+        // built stays an error; one that parsed, after its `refine`, which then ran. An
+        // error listing the section's variables is recorded after the switch, so it stays
+        // an error too.
+        let switch_off = |when: proc_macro2::TokenStream| {
+            quote! {
+                if let (true, ::core::option::Option::Some(__envstruct_gate)) = (#when, &__envstruct_off) {
+                    let __envstruct_entries = <Self as ::envstruct::EnvParseNested>::get_env_entries(__envstruct_prefix, default);
+                    match __envstruct_entries {
+                        ::core::result::Result::Ok(__envstruct_entries) => {
+                            sink.switch_off(__envstruct_mark, __envstruct_entries, &__envstruct_gates, __envstruct_gate);
+                        }
+                        ::core::result::Result::Err(__envstruct_err) => {
+                            sink.switch_off(__envstruct_mark, ::std::vec::Vec::new(), &__envstruct_gates, __envstruct_gate);
+                            sink.push(::envstruct::BasicIssue::from(__envstruct_err));
+                        }
+                    }
+                }
             }
         };
-        (off_stmts, this, defaulted, switch_off)
+        (
+            off_stmts,
+            this,
+            defaulted,
+            switch_off(quote!(!__envstruct_parsed)),
+            switch_off(quote!(__envstruct_parsed)),
+        )
     };
 
     // On a section switched off the struct is built even with a field that failed, and a section
@@ -428,10 +451,11 @@ fn collect_fn(
             #( #field_stmts )*
             let __envstruct_parsed = true #( && #locals.is_some() )*;
             let __envstruct_complete = __envstruct_parsed && !sink.defaulted_since(__envstruct_mark);
+            #switch_off_failed
             let __envstruct_this: ::core::option::Option<Self> = #this;
             #defaulted
             #refine_call
-            #switch_off
+            #switch_off_parsed
             __envstruct_this
         }
     }

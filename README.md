@@ -103,8 +103,8 @@ for issue in &issues {
   | a default that does not parse | stays an error: a fault of the program |
   | any other error, its own `refine`'s and the gates' included | a warning |
 
-  The struct is still built: a field that failed takes its declared default, else `Default::default()`, so a field of a gated struct without a default implements `Default`.
-- `#[env(refine = path)]` runs `fn(&Self, &mut RefineCtx<'_>)` once every field of the struct parsed: checks across fields, which report through the context. With a field that failed the check does not run, in a section switched off too. The `refine` of an enclosing struct runs only when no section below it was built with a stand-in, and an error it records about a variable of a section switched off becomes a warning.
+  The struct is still built: a field that failed takes its declared default, else `Default::default()`, so a field of a gated struct without a default implements `Default`. A declared default that cannot build the field is an error, and so is a failure to list the section's variables.
+- `#[env(refine = path)]` runs `fn(&Self, &mut RefineCtx<'_>)` once every field of the struct parsed: checks across fields, which report through the context. With a field that failed the check does not run, in a section switched off too. The `refine` of an enclosing struct runs only when no section below it was built with a stand-in, and an error it records about a variable of a section switched off becomes a warning; a map of the section reads every name under its prefix, so an error about such a name does too.
 - `Issue` is a trait: an application records issues of its own type with `RefineCtx::push`. The library's own is `BasicIssue`.
 - `Config::unknown_vars(&vars, "MY_APP", "MY_APP_")` lists the variables under a namespace that no field reads.
 

@@ -434,6 +434,14 @@ fn is_invalid_default(issue: &dyn Issue) -> bool {
     issue.severity() == Severity::Error && issue.code() == BasicCode::InvalidDefault.as_str()
 }
 
+/// Whether two issues say the same: severity, code, text and cause.
+fn same_issue(a: &dyn Issue, b: &dyn Issue) -> bool {
+    a.severity() == b.severity()
+        && a.code() == b.code()
+        && a.to_string() == b.to_string()
+        && a.source().map(ToString::to_string) == b.source().map(ToString::to_string)
+}
+
 impl IssueSink {
     /// An empty sink.
     pub fn new() -> Self {
@@ -509,6 +517,23 @@ impl IssueSink {
         self.defaulted += 1;
     }
 
+    /// Drops each issue recorded since `since` that repeats one recorded between `earlier` and
+    /// `since`: the same severity, code, text and cause. A stand-in parsing a default its field
+    /// already failed on records the same error again. Called by the derive.
+    #[doc(hidden)]
+    pub fn drop_repeats(&mut self, earlier: SinkMark, since: SinkMark) {
+        let start = since.issues.min(self.issues.len());
+        let recorded = self.issues.split_off(start);
+        let first = earlier.issues.min(start);
+        for issue in recorded {
+            let before = self.issues.get(first..start).unwrap_or_default();
+            let repeated = before.iter().any(|kept| same_issue(&**kept, &*issue));
+            if !repeated {
+                self.issues.push(issue);
+            }
+        }
+    }
+
     /// Whether a section was built with a stand-in since `mark`. Called by the derive.
     #[doc(hidden)]
     pub fn defaulted_since(&self, mark: SinkMark) -> bool {
@@ -516,9 +541,8 @@ impl IssueSink {
     }
 
     /// Switches off what was recorded since `mark` for the section `gate` turned off: an error
-    /// with code `missing` is dropped; an error with code `invalid_default` stays an error, once
-    /// per variable and value, since a field that failed parses its default again for its stand-in;
-    /// any other error becomes [`Softened`]; a warning stays as it is. Then remembers the
+    /// with code `missing` is dropped; an error with code `invalid_default` stays an error; any
+    /// other error becomes [`Softened`]; a warning stays as it is. Then remembers the
     /// variables of `entries` but `gates` as inactive, for issues a `refine` of an enclosing struct
     /// records later. Called by the derive.
     #[doc(hidden)]
@@ -531,18 +555,8 @@ impl IssueSink {
     ) {
         let recorded = self.issues.split_off(mark.issues.min(self.issues.len()));
         for issue in recorded {
-            if issue.severity() == Severity::Warning {
+            if issue.severity() == Severity::Warning || is_invalid_default(&*issue) {
                 self.issues.push(issue);
-            } else if is_invalid_default(&*issue) {
-                let since = self.issues.get(mark.issues..).unwrap_or_default();
-                let repeated = since.iter().any(|earlier| {
-                    is_invalid_default(&**earlier)
-                        && earlier.var() == issue.var()
-                        && earlier.value() == issue.value()
-                });
-                if !repeated {
-                    self.issues.push(issue);
-                }
             } else if issue.code() != BasicCode::Missing.as_str() {
                 self.issues.push(Box::new(Softened {
                     inner: issue,

@@ -657,3 +657,72 @@ fn an_enclosing_refine_about_a_variable_of_a_section_off_is_a_warning() {
         vec![issue("APP_FTPS_PORT", "invalid", Severity::Warning)]
     );
 }
+
+#[derive(EnvStruct, Debug, Default)]
+struct Single {
+    a: u16,
+}
+
+#[derive(EnvStruct, Debug)]
+struct StandIn {
+    #[env(flatten, gate)]
+    pin: Option<bool>,
+    // a default the nested struct does not read: its stand-in cannot be built with no variable
+    #[env(default = "x")]
+    pair: Single,
+}
+
+#[test]
+fn a_stand_in_that_cannot_be_built_is_an_error() {
+    // catches switching the section off after its stand-ins: the stand-in's `missing` would be
+    // dropped, and the section would be `None` with no error
+    let vars = EnvVars::from([("APP", "false"), ("APP_PAIR_A", "x")]);
+    let (value, issues) = StandIn::safe_parse(&vars, "APP");
+    assert!(value.is_none());
+    assert_eq!(
+        summary(&issues),
+        vec![
+            issue("APP_PAIR_A", "invalid", Severity::Warning),
+            issue("APP_PAIR_A", "missing", Severity::Error),
+        ]
+    );
+}
+
+/// A type written by hand whose variables cannot be listed.
+#[derive(Debug, Default)]
+struct Unlisted;
+
+impl EnvParseNested for Unlisted {
+    fn parse_from_env_var(
+        _var_name: impl AsRef<str>,
+        _default: Option<&str>,
+    ) -> Result<Self, EnvStructError> {
+        Ok(Unlisted)
+    }
+
+    fn get_env_entries(
+        prefix: impl AsRef<str>,
+        _default: Option<&str>,
+    ) -> Result<Vec<EnvEntry>, EnvStructError> {
+        Err(EnvStructError::InvalidKeyFormat(prefix.as_ref().to_owned()))
+    }
+}
+
+#[derive(EnvStruct, Debug)]
+struct WithUnlisted {
+    #[env(flatten, gate)]
+    pin: Option<bool>,
+    unlisted: Unlisted,
+}
+
+#[test]
+fn an_error_listing_the_variables_of_a_section_off_stays_an_error() {
+    // catches recording the listing's error before the switch-off, which softened it
+    let vars = EnvVars::from([("APP", "false")]);
+    let (value, issues) = WithUnlisted::safe_parse(&vars, "APP");
+    assert!(value.is_none());
+    assert_eq!(
+        summary(&issues),
+        vec![issue("APP_UNLISTED", "invalid_key", Severity::Error)]
+    );
+}
