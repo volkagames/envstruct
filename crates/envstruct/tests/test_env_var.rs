@@ -110,3 +110,18 @@ fn a_refine_names_the_variable_a_renamed_field_reads() {
         .collect();
     assert_eq!(found, vec![("APP_MIN", "invalid", Severity::Error)]);
 }
+
+#[derive(EnvStruct, Debug)]
+struct Shared {
+    ftps: std::sync::Arc<Ftps>,
+}
+
+// Catches: the `Rc`/`Arc`/`Cell`/`RefCell` wrappers keeping the default `None` instead of asking
+// the type they hold.
+#[test]
+fn a_dotted_path_goes_through_a_wrapper() {
+    assert_eq!(
+        Shared::env_var("APP", "ftps.port").as_deref(),
+        Some("APP_FTPS_LISTEN")
+    );
+}

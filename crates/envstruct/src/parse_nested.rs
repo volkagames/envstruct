@@ -157,8 +157,12 @@ pub trait EnvParseNested {
     ) -> Result<Vec<EnvEntry>, EnvStructError>;
 
     /// The full name of the variable the field `field` reads when the type is read under `prefix`,
-    /// as the parse builds it (`name` and `flatten` included), or `None` when the type has no such
-    /// field. A dotted path names a field of a nested struct: `"ftps.port"`.
+    /// as the parse builds it (`name` and `flatten` included); for a field holding a nested struct
+    /// or a map, the prefix its variables are read under. A dotted path names a field of a nested
+    /// struct: `"ftps.port"`.
+    ///
+    /// `None` when the type has no such field. The derive implements it for structs; a type written
+    /// by hand names no fields unless it implements this method.
     fn env_var(prefix: &str, field: &str) -> Option<String> {
         let _ = (prefix, field);
         None

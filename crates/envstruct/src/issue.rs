@@ -524,7 +524,8 @@ impl<'a> RefineCtx<'a> {
         self.prefix
     }
 
-    /// The full name of the variable the struct's field `field` reads, as the parse builds it:
+    /// The full name of the variable the struct's field `field` reads, as the parse builds it (for
+    /// a field holding a nested struct or a map, the prefix its variables are read under):
     /// the field `domain` under `APP_S3` is `APP_S3_DOMAIN`, and with `#[env(name = "host")]` it
     /// is `APP_S3_HOST`.
     ///
@@ -534,7 +535,9 @@ impl<'a> RefineCtx<'a> {
     /// # Returns
     ///
     /// `None` for a field the struct does not have, a skipped one, or a path that goes on past a
-    /// field that is not a struct (or is read `with` a parser of its own).
+    /// field that is not a derived struct (a primitive, a map, a type written by hand, or a field
+    /// read `with` a parser of its own). Since field names are fixed in the code, `None` means the
+    /// name is wrong there.
     pub fn var(&self, field: &str) -> Option<String> {
         (self.env_var)(self.prefix, field)
     }

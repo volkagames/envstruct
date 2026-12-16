@@ -426,14 +426,14 @@ fn env_var_fn(fields: &ast::Fields<EnvStructFieldReceiver>) -> proc_macro2::Toke
             } else {
                 let field_type = field.type_expr();
                 let nested = quote_spanned! {field.ty.span() =>
-                    #field_type::env_var(&name, rest)
+                    #field_type::env_var(&__envstruct_name, __envstruct_rest)
                 };
                 quote! {
-                    (#key, rest) => {
-                        let name = #name;
-                        match rest {
-                            ::core::option::Option::None => ::core::option::Option::Some(name),
-                            ::core::option::Option::Some(rest) => #nested,
+                    (#key, __envstruct_rest) => {
+                        let __envstruct_name = #name;
+                        match __envstruct_rest {
+                            ::core::option::Option::None => ::core::option::Option::Some(__envstruct_name),
+                            ::core::option::Option::Some(__envstruct_rest) => #nested,
                         }
                     }
                 }
@@ -442,11 +442,11 @@ fn env_var_fn(fields: &ast::Fields<EnvStructFieldReceiver>) -> proc_macro2::Toke
 
     quote! {
         fn env_var(prefix: &str, field: &str) -> ::core::option::Option<::std::string::String> {
-            let (head, rest) = match field.split_once('.') {
-                ::core::option::Option::Some((head, rest)) => (head, ::core::option::Option::Some(rest)),
+            let (__envstruct_head, __envstruct_rest) = match field.split_once('.') {
+                ::core::option::Option::Some((__envstruct_head, __envstruct_rest)) => (__envstruct_head, ::core::option::Option::Some(__envstruct_rest)),
                 ::core::option::Option::None => (field, ::core::option::Option::None),
             };
-            match (head, rest) {
+            match (__envstruct_head, __envstruct_rest) {
                 #( #arms )*
                 _ => ::core::option::Option::None,
             }
