@@ -8,7 +8,7 @@ Add the following to your Cargo.toml:
 
 ```toml
 [dependencies]
-envstruct = "1.0"
+envstruct = "3.0"
 ```
 
 ```rust
