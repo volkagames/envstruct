@@ -69,6 +69,37 @@ fn an_optional_map_with_a_bad_value_is_an_error() {
 }
 
 #[derive(EnvStruct, Debug)]
+struct Root {
+    #[env(flatten)]
+    labels: Option<EnvMap<String, u16>>,
+}
+
+// Catches: a map at the root named `_*`, which no key it reads matches, so the field was `None`
+// while the map itself reads every variable.
+#[test]
+fn an_optional_map_at_the_root_is_read_when_any_variable_is_set() {
+    let config = Root::from_vars([("A", "1")]).unwrap();
+    assert_eq!(config.labels.unwrap().get("A"), Some(&1));
+
+    let vars = EnvVars::from([("A", "1")]);
+    let (value, issues) = Root::safe_parse(&vars, "");
+    assert!(issues.is_empty());
+    assert_eq!(value.unwrap().labels.unwrap().get("A"), Some(&1));
+}
+
+// Catches: matching a key without its `_` separator, which would read `APP_LABELSX` as a key.
+#[test]
+fn a_name_that_only_starts_like_the_map_is_not_a_key() {
+    let vars = EnvVars::from([("APP_LABELSX", "1")]);
+    let config = Labelled::parse_from_env_vars(&vars, "APP", None).unwrap();
+    assert!(config.labels.is_none());
+
+    let (value, issues) = Labelled::safe_parse(&vars, "APP");
+    assert!(issues.is_empty());
+    assert!(value.unwrap().labels.is_none());
+}
+
+#[derive(EnvStruct, Debug)]
 struct Defaulted {
     #[env(default = 7)]
     n: u16,
@@ -120,6 +151,29 @@ mod unicode {
             summary(&issues),
             vec![issue("APP_N", "not_unicode", Severity::Error)]
         );
+    }
+
+    // Catches: skipping a key name that is not valid unicode when deciding whether the map is
+    // set, which would turn the field into a silent `None`.
+    #[test]
+    fn a_not_unicode_key_under_an_optional_map_is_an_error() {
+        let vars = || {
+            EnvVars::from([(
+                OsString::from_vec(b"APP_LABELS_\xff".to_vec()),
+                OsString::from("1"),
+            )])
+        };
+        let res = Labelled::parse_from_env_vars(&vars(), "APP", None);
+        assert!(matches!(
+            res.err().unwrap(),
+            EnvStructError::InvalidKeyFormat(_)
+        ));
+
+        let (value, issues) = Labelled::safe_parse(&vars(), "APP");
+        assert!(value.is_none());
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].code(), "invalid_key");
+        assert_eq!(issues[0].severity(), Severity::Error);
     }
 
     // A control: without a default a not-unicode value was an error before the fix and stays one.

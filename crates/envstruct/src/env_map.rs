@@ -126,8 +126,15 @@ where
         prefix: impl AsRef<str>,
         default: Option<&str>,
     ) -> Result<Vec<EnvEntry>, EnvStructError> {
+        // the pattern names what the parse reads: a map at the root takes every variable
+        let prefix = prefix.as_ref();
+        let name = if prefix.is_empty() {
+            "*".to_owned()
+        } else {
+            format!("{prefix}_*")
+        };
         Ok(vec![EnvEntry {
-            name: format!("{}_*", prefix.as_ref()),
+            name,
             typ: std::any::type_name::<Self>().to_string(),
             default: default.map(|v| v.to_string()),
         }])
