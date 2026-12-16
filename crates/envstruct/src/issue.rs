@@ -7,11 +7,14 @@
 //! parser's error is replaced.
 //!
 //! Two attributes shape the result:
-//! - `#[env(gate)]` on a switch field: while the switch is off, the issues of its section are
-//!   softened to [`Severity::Warning`], since nothing reads the section, and the section is still
-//!   built, a field that failed taking `Default::default()`;
-//! - `#[env(refine = path)]` on a struct: a check across its fields, run once the struct is built,
-//!   that reports through a [`RefineCtx`].
+//! - `#[env(gate)]` on a switch field: while the switch is off nothing reads its section, so what
+//!   was recorded while the section was parsed is switched off: an unset variable is not reported,
+//!   any other error becomes a [`Severity::Warning`] ([`Softened`]), and a default that does not
+//!   parse stays an error. The section is still built, a field that failed taking its declared
+//!   default, else `Default::default()`;
+//! - `#[env(refine = path)]` on a struct: a check across its fields, run once every field parsed
+//!   and no section below was built with a stand-in, that reports through a [`RefineCtx`]. An error
+//!   it records about a variable of a section switched off becomes a warning.
 
 use crate::*;
 
@@ -310,7 +313,9 @@ impl Issue for Hidden {
     }
 }
 
-/// An error recorded while its section was switched off: a warning, its original issue the cause.
+/// An error recorded while its section, switched off, was parsed, or an error a `refine` of an
+/// enclosing struct recorded about a variable of that section: a warning, its original issue the
+/// cause.
 #[derive(Debug)]
 pub struct Softened {
     inner: Box<dyn Issue>,
@@ -385,16 +390,16 @@ impl<T: Gate> Gate for Option<T> {
 
 /// Where a parse records its issues.
 ///
-/// It also knows which variables lie in a section switched off, so an error about one of them is
-/// softened when it is recorded, whoever records it: the field's own parse, or a `refine` of an
-/// enclosing struct.
+/// A section switched off is softened by scope: what was recorded while it was parsed is switched
+/// off once it is done. Its variables are then remembered, so an error a `refine` of an enclosing
+/// struct records about one of them is softened too.
 #[derive(Debug, Default)]
 pub struct IssueSink {
     issues: Issues,
+    /// The variables of the sections switched off so far, for a `refine` of an enclosing struct.
     inactive: Vec<Inactive>,
-    /// Variables more than one field reads: an error about one is never softened, since a field
-    /// outside the section switched off may be the one that reported it.
-    shared: Vec<String>,
+    /// How many sections switched off were built with a stand-in for a field that failed.
+    defaulted: usize,
     /// How many `#[env(secret)]` fields enclose the one being parsed: while any does, an error
     /// recorded hides its value.
     secret: usize,
@@ -416,6 +421,19 @@ fn reads(pattern: &str, var: &str) -> bool {
     }
 }
 
+/// A position in the sink, taken where a struct's parse starts. Called by the derive.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy)]
+pub struct SinkMark {
+    issues: usize,
+    defaulted: usize,
+}
+
+/// Whether `issue` is a default that does not parse: a fault of the program, never softened.
+fn is_invalid_default(issue: &dyn Issue) -> bool {
+    issue.severity() == Severity::Error && issue.code() == BasicCode::InvalidDefault.as_str()
+}
+
 impl IssueSink {
     /// An empty sink.
     pub fn new() -> Self {
@@ -427,23 +445,31 @@ impl IssueSink {
         self.push_boxed(Box::new(issue));
     }
 
-    /// Records `issue`; an error about a variable of a section switched off is recorded as
-    /// [`Softened`]. A default that does not parse is a fault of the program and stays an
-    /// error.
+    /// Records `issue`.
     ///
     /// Inside a `#[env(secret)]` field every issue is recorded by its variable, code and severity
     /// only, with the library's own text, whoever records it: the derive, a parse type written by
     /// hand, or a `refine` of a struct below the field. Its value, cause and text may quote the
     /// secret.
     pub fn push_boxed(&mut self, issue: Box<dyn Issue>) {
-        let issue = if self.secret > 0 {
+        let issue = self.hidden(issue);
+        self.issues.push(issue);
+    }
+
+    /// `issue` as recorded: inside a `#[env(secret)]` field, its variable, code and severity only.
+    fn hidden(&self, issue: Box<dyn Issue>) -> Box<dyn Issue> {
+        if self.secret > 0 {
             Box::new(Hidden::of(&*issue))
         } else {
             issue
-        };
-        let softens = issue.severity() == Severity::Error
-            && issue.code() != BasicCode::InvalidDefault.as_str()
-            && !self.shared.iter().any(|name| reads(name, issue.var()));
+        }
+    }
+
+    /// Records `issue` for a `refine`: an error about a variable of a section switched off is
+    /// recorded as [`Softened`], except a default that does not parse.
+    fn push_refined(&mut self, issue: Box<dyn Issue>) {
+        let issue = self.hidden(issue);
+        let softens = issue.severity() == Severity::Error && !is_invalid_default(&*issue);
         let gate = self
             .inactive
             .iter()
@@ -467,10 +493,63 @@ impl IssueSink {
         self.secret = self.secret.saturating_sub(1);
     }
 
-    /// Marks the variables of `entries` but `gates` as switched off by `gate`. Called by the
-    /// derive.
+    /// The position of the sink now, where a struct's parse starts. Called by the derive.
     #[doc(hidden)]
-    pub fn mark_inactive(&mut self, entries: Vec<EnvEntry>, gates: &[String], gate: &str) {
+    pub fn mark(&self) -> SinkMark {
+        SinkMark {
+            issues: self.issues.len(),
+            defaulted: self.defaulted,
+        }
+    }
+
+    /// Records that a section switched off was built with a stand-in for a field that failed.
+    /// Called by the derive.
+    #[doc(hidden)]
+    pub fn mark_defaulted(&mut self) {
+        self.defaulted += 1;
+    }
+
+    /// Whether a section was built with a stand-in since `mark`. Called by the derive.
+    #[doc(hidden)]
+    pub fn defaulted_since(&self, mark: SinkMark) -> bool {
+        self.defaulted > mark.defaulted
+    }
+
+    /// Switches off what was recorded since `mark` for the section `gate` turned off: an error
+    /// with code `missing` is dropped; an error with code `invalid_default` stays an error, once
+    /// per variable and value, since a field that failed parses its default again for its stand-in;
+    /// any other error becomes [`Softened`]; a warning stays as it is. Then remembers the
+    /// variables of `entries` but `gates` as inactive, for issues a `refine` of an enclosing struct
+    /// records later. Called by the derive.
+    #[doc(hidden)]
+    pub fn switch_off(
+        &mut self,
+        mark: SinkMark,
+        entries: Vec<EnvEntry>,
+        gates: &[String],
+        gate: &str,
+    ) {
+        let recorded = self.issues.split_off(mark.issues.min(self.issues.len()));
+        for issue in recorded {
+            if issue.severity() == Severity::Warning {
+                self.issues.push(issue);
+            } else if is_invalid_default(&*issue) {
+                let since = self.issues.get(mark.issues..).unwrap_or_default();
+                let repeated = since.iter().any(|earlier| {
+                    is_invalid_default(&**earlier)
+                        && earlier.var() == issue.var()
+                        && earlier.value() == issue.value()
+                });
+                if !repeated {
+                    self.issues.push(issue);
+                }
+            } else if issue.code() != BasicCode::Missing.as_str() {
+                self.issues.push(Box::new(Softened {
+                    inner: issue,
+                    gate: gate.to_owned(),
+                }));
+            }
+        }
         let inactive = entries
             .into_iter()
             .filter(|entry| !gates.contains(&entry.name))
@@ -495,8 +574,8 @@ impl IssueSink {
 /// What a `#[env(refine = path)]` check reports through.
 ///
 /// The check has the signature `fn(&Self, &mut RefineCtx<'_>)` and runs once the struct is built,
-/// with every field parsed; a struct with a field that failed is not built, and its check does not
-/// run.
+/// with every field parsed and no section below built with a stand-in for a field that failed;
+/// otherwise it does not run.
 pub struct RefineCtx<'a> {
     prefix: &'a str,
     sink: &'a mut IssueSink,
@@ -520,9 +599,10 @@ impl<'a> RefineCtx<'a> {
         concat_env_name(self.prefix, name)
     }
 
-    /// Records `issue`; an error about a variable of a section switched off is softened.
+    /// Records `issue`; an error about a variable of a section switched off is softened, except a
+    /// default that does not parse.
     pub fn push(&mut self, issue: impl Issue) {
-        self.sink.push(issue);
+        self.sink.push_refined(Box::new(issue));
     }
 }
 
@@ -537,18 +617,6 @@ pub trait EnvStructIssues: EnvParseNested {
     {
         let prefix = prefix.as_ref();
         let mut sink = IssueSink::new();
-        let entries = Self::get_env_entries(prefix, None);
-        let entries = collected(entries, &mut sink);
-        if let Some(entries) = entries {
-            let mut names: Vec<String> = entries.into_iter().map(|entry| entry.name).collect();
-            names.sort();
-            let shared = names.windows(2).filter_map(|pair| match pair {
-                [first, second] if first == second => Some(first.clone()),
-                _ => None,
-            });
-            sink.shared.extend(shared);
-            sink.shared.dedup();
-        }
         let value = Self::collect_from_env_vars(vars, prefix, None, &mut sink);
         let issues = sink.into_issues();
         let value = value.filter(|_| !has_errors(&issues));

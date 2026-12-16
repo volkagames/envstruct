@@ -57,9 +57,9 @@ struct EnvStructFieldReceiver {
     flatten: bool,
     #[darling(default)]
     skip: bool,
-    /// The field is a switch (`envstruct::Gate`): while it is off, the issues of the struct's
-    /// other variables are softened to warnings, and a field that failed takes
-    /// `Default::default()`.
+    /// The field is a switch (`envstruct::Gate`): while it is off, what was recorded while the
+    /// struct was parsed is switched off (`envstruct::IssueSink::switch_off`), and a field that
+    /// failed takes its declared default, else `Default::default()`.
     #[darling(default)]
     gate: bool,
     /// The field's variables hold secrets: their values are shown nowhere, in an error, an issue
@@ -232,8 +232,10 @@ impl ToTokens for EnvStructInputReceiver {
 
 /// Generates `collect_from_env_vars`: the gates are parsed first and decide whether the section is
 /// off; every other field is parsed with its issues recorded; the struct is built when every field
-/// parsed, or, while the section is off, with `Default::default()` for a field that failed;
-/// `refine` runs on the built struct.
+/// parsed, or, while the section is off, with a stand-in for a field that failed: its declared
+/// default, else `Default::default()`; `refine` runs when every field parsed and no section below
+/// was built with a stand-in. A section off is then switched off in the sink: everything recorded
+/// since its parse started.
 fn collect_fn(
     fields: &ast::Fields<EnvStructFieldReceiver>,
     refine: Option<&syn::Path>,
@@ -250,34 +252,39 @@ fn collect_fn(
         .enumerate()
         .filter(|(_, field)| !field.skip)
         .collect();
-    let parse_stmt = |index: usize, field: &EnvStructFieldReceiver| {
-        let local = local(index);
-        let ty = &field.ty;
+    // The parse of `field` from the variables `vars`, an `Option` of the type it reads; the field's
+    // own parse and the parse of its declared default share it.
+    let parse_expr = |field: &EnvStructFieldReceiver, vars: proc_macro2::TokenStream| {
         let var_default = field.default_expr();
         let var_name_expr = field.var_name_expr();
         let parse = match &field.with {
             Some(with) => quote_spanned! {with.span() =>
-                ::envstruct::collected(#with::parse_from_env_vars(vars, #var_name_expr, #var_default), sink)
+                ::envstruct::collected(#with::parse_from_env_vars(#vars, #var_name_expr, #var_default), sink)
             },
             None => {
                 let field_type = field.type_expr();
                 quote_spanned! {field.ty.span() =>
-                    #field_type::collect_from_env_vars(vars, #var_name_expr, #var_default, sink)
+                    #field_type::collect_from_env_vars(#vars, #var_name_expr, #var_default, sink)
                 }
             }
         };
-        let parse = if field.secret {
+        if field.secret {
             quote! {
                 {
                     sink.enter_secret();
-                    let __envstruct_parsed = #parse;
+                    let __envstruct_value = #parse;
                     sink.leave_secret();
-                    __envstruct_parsed
+                    __envstruct_value
                 }
             }
         } else {
             parse
-        };
+        }
+    };
+    let parse_stmt = |index: usize, field: &EnvStructFieldReceiver| {
+        let local = local(index);
+        let ty = &field.ty;
+        let parse = parse_expr(field, quote!(vars));
         quote_spanned! {field.ty.span() =>
             let #local: ::core::option::Option<#ty> = #parse.map(::core::convert::Into::into);
         }
@@ -307,24 +314,22 @@ fn collect_fn(
         .collect();
 
     let built = if locals.is_empty() {
-        quote! { Self { #( #skipped: ::core::default::Default::default(), )* } }
+        quote! { ::core::option::Option::Some(Self { #( #skipped: ::core::default::Default::default(), )* }) }
     } else {
         quote! {
-            {
-                let ( #( ::core::option::Option::Some(#locals), )* ) = ( #( #locals, )* ) else {
-                    return ::core::option::Option::None;
-                };
-                Self {
+            match ( #( #locals, )* ) {
+                ( #( ::core::option::Option::Some(#locals), )* ) => ::core::option::Option::Some(Self {
                     #( #names: #locals, )*
                     #( #skipped: ::core::default::Default::default(), )*
-                }
+                }),
+                _ => ::core::option::Option::None,
             }
         }
     };
 
     let gates: Vec<_> = parsed.iter().filter(|(_, field)| field.gate).collect();
-    let (off_stmts, this) = if gates.is_empty() {
-        (quote! {}, built)
+    let (off_stmts, this, defaulted, switch_off) = if gates.is_empty() {
+        (quote! {}, built, quote! {}, quote! {})
     } else {
         let gate_checks: Vec<_> = gates
             .iter()
@@ -345,31 +350,65 @@ fn collect_fn(
             let mut __envstruct_gates: ::std::vec::Vec<::std::string::String> = ::std::vec::Vec::new();
             let mut __envstruct_off: ::core::option::Option<::std::string::String> = ::core::option::Option::None;
             #( #gate_checks )*
-            if let ::core::option::Option::Some(__envstruct_gate) = &__envstruct_off {
-                let entries = <Self as ::envstruct::EnvParseNested>::get_env_entries(__envstruct_prefix, default);
-                let entries = ::envstruct::collected(entries, sink);
-                if let ::core::option::Option::Some(entries) = entries {
-                    sink.mark_inactive(entries, &__envstruct_gates, __envstruct_gate);
-                }
-            }
         };
+        // A field that failed takes its declared default, parsed with no variable set so that a
+        // default that does not parse is recorded, else its type's default.
+        let stand_ins: Vec<_> = parsed
+            .iter()
+            .map(|(index, field)| {
+                let local = local(*index);
+                let ty = &field.ty;
+                let stand_in = if field.default.is_some() {
+                    let parse = parse_expr(field, quote!(&__envstruct_no_vars));
+                    quote_spanned! {field.ty.span() =>
+                        #parse.map(::core::convert::Into::into)
+                    }
+                } else {
+                    quote_spanned! {field.ty.span() =>
+                        ::core::option::Option::Some(::core::default::Default::default())
+                    }
+                };
+                quote! {
+                    let #local: ::core::option::Option<#ty> = match #local {
+                        ::core::option::Option::Some(__envstruct_value) => ::core::option::Option::Some(__envstruct_value),
+                        ::core::option::Option::None => #stand_in,
+                    };
+                }
+            })
+            .collect();
         let this = quote! {
             if __envstruct_off.is_some() {
-                Self {
-                    #( #names: #locals.unwrap_or_default(), )*
-                    #( #skipped: ::core::default::Default::default(), )*
-                }
-            } else #built
+                let __envstruct_no_vars = <::envstruct::EnvVars as ::core::iter::FromIterator<(
+                    ::std::string::String,
+                    ::std::string::String,
+                )>>::from_iter(::core::iter::empty());
+                #( #stand_ins )*
+                #built
+            } else {
+                #built
+            }
         };
-        (off_stmts, this)
+        let defaulted = quote! {
+            if __envstruct_off.is_some() && !__envstruct_parsed {
+                sink.mark_defaulted();
+            }
+        };
+        let switch_off = quote! {
+            if let ::core::option::Option::Some(__envstruct_gate) = &__envstruct_off {
+                let __envstruct_entries = <Self as ::envstruct::EnvParseNested>::get_env_entries(__envstruct_prefix, default);
+                let __envstruct_entries = ::envstruct::collected(__envstruct_entries, sink).unwrap_or_default();
+                sink.switch_off(__envstruct_mark, __envstruct_entries, &__envstruct_gates, __envstruct_gate);
+            }
+        };
+        (off_stmts, this, defaulted, switch_off)
     };
 
-    // On a section switched off the struct is built even with a field that failed; the check judges
-    // only parsed values, so it runs when every field parsed.
+    // On a section switched off the struct is built even with a field that failed, and a section
+    // below may have been; the check judges only parsed values, so it runs only without either.
     let refine_call = refine.map(|refine| {
         quote_spanned! {refine.span() =>
-            if __envstruct_complete {
-                #refine(&__envstruct_this, &mut ::envstruct::RefineCtx::new(__envstruct_prefix, sink));
+            if let (true, ::core::option::Option::Some(__envstruct_value)) = (__envstruct_complete, &__envstruct_this) {
+                #refine(__envstruct_value, &mut ::envstruct::RefineCtx::new(__envstruct_prefix, sink));
             }
         }
     });
@@ -381,15 +420,19 @@ fn collect_fn(
             default: ::core::option::Option<&str>,
             sink: &mut ::envstruct::IssueSink,
         ) -> ::core::option::Option<Self> {
+            let __envstruct_mark = sink.mark();
             let __envstruct_prefix: &str = ::core::convert::AsRef::<str>::as_ref(&prefix);
             let _ = default;
             #( #gate_stmts )*
             #off_stmts
             #( #field_stmts )*
-            let __envstruct_complete = true #( && #locals.is_some() )*;
-            let __envstruct_this = #this;
+            let __envstruct_parsed = true #( && #locals.is_some() )*;
+            let __envstruct_complete = __envstruct_parsed && !sink.defaulted_since(__envstruct_mark);
+            let __envstruct_this: ::core::option::Option<Self> = #this;
+            #defaulted
             #refine_call
-            ::core::option::Option::Some(__envstruct_this)
+            #switch_off
+            __envstruct_this
         }
     }
 }

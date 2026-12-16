@@ -95,8 +95,16 @@ for issue in &issues {
 }
 ```
 
-- `#[env(gate)]` marks a switch (`bool`, or `Option<bool>` where unset is on). While it is off, every error about a variable of its struct, a `refine`'s included, becomes a warning: nothing reads the section. The struct is still built, a field that failed taking `Default::default()`, so every field of a gated struct implements `Default`. A default that does not parse is a fault of the program and stays an error, and so does an error about a variable two fields read.
-- `#[env(refine = path)]` runs `fn(&Self, &mut RefineCtx<'_>)` once every field of the struct parsed: checks across fields, which report through the context. With a field that failed the check does not run, in a section switched off too.
+- `#[env(gate)]` marks a switch (`bool`, or `Option<bool>` where unset is on). While it is off nothing reads the section, so what is recorded while the section is parsed is switched off:
+
+  | Recorded while the section is parsed | While a switch is off |
+  |---|---|
+  | an unset variable | not reported |
+  | a default that does not parse | stays an error: a fault of the program |
+  | any other error, its own `refine`'s and the gates' included | a warning |
+
+  The struct is still built: a field that failed takes its declared default, else `Default::default()`, so a field of a gated struct without a default implements `Default`.
+- `#[env(refine = path)]` runs `fn(&Self, &mut RefineCtx<'_>)` once every field of the struct parsed: checks across fields, which report through the context. With a field that failed the check does not run, in a section switched off too. The `refine` of an enclosing struct runs only when no section below it was built with a stand-in, and an error it records about a variable of a section switched off becomes a warning.
 - `Issue` is a trait: an application records issues of its own type with `RefineCtx::push`. The library's own is `BasicIssue`.
 - `Config::unknown_vars(&vars, "MY_APP", "MY_APP_")` lists the variables under a namespace that no field reads.
 
