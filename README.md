@@ -127,6 +127,7 @@ A variable not marked is shown everywhere, so mark every field that can hold a s
 ## Complex Types
 
 - Dates and Times: Parse `chrono::DateTime` and `chrono::NaiveDateTime` types.
+- jiff (the `jiff` feature, off by default): Parse `jiff::Timestamp`, `jiff::ZonedDateTime`, `jiff::civil::{DateTime, Date, Time}`, `jiff::Span` and `jiff::SignedDuration`. chrono and humantime are no longer maintained; jiff is.
 - Durations: Parse durations like "1h", "30m", or "15s".
 - URLs: Parse `url::Url` to handle and validate URLs.
 - Regex Patterns: Parse `regex::Regex` for dynamic regular expressions.
