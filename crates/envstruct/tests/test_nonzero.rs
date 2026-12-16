@@ -25,7 +25,7 @@ fn test_non_zero() {
 
         let parse_result = Config::with_prefix("TEST");
         assert!(parse_result.is_err());
-        // source = InvalidVarFormat
+        // source = std's ParseIntError
         assert!(matches!(
             parse_result.err().unwrap(),
             envstruct::EnvStructError::ParseEnvError { .. }
