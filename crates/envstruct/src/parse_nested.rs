@@ -155,6 +155,14 @@ pub trait EnvParseNested {
         prefix: impl AsRef<str>,
         default: Option<&str>,
     ) -> Result<Vec<EnvEntry>, EnvStructError>;
+
+    /// The full name of the variable the field `field` reads when the type is read under `prefix`,
+    /// as the parse builds it (`name` and `flatten` included), or `None` when the type has no such
+    /// field. A dotted path names a field of a nested struct: `"ftps.port"`.
+    fn env_var(prefix: &str, field: &str) -> Option<String> {
+        let _ = (prefix, field);
+        None
+    }
 }
 
 impl<T: EnvParseNested> EnvParseNested for Option<T> {
@@ -217,6 +225,10 @@ impl<T: EnvParseNested> EnvParseNested for Option<T> {
     ) -> Result<Vec<EnvEntry>, EnvStructError> {
         T::get_env_entries(prefix, default)
     }
+
+    fn env_var(prefix: &str, field: &str) -> Option<String> {
+        T::env_var(prefix, field)
+    }
 }
 
 /// Concatenates two environment variable names with an underscore.
@@ -261,6 +273,10 @@ macro_rules! implement_nested_t {
                     default: Option<&str>,
                 ) -> Result<Vec<EnvEntry>, EnvStructError> {
                     T::get_env_entries(prefix, default)
+                }
+
+                fn env_var(prefix: &str, field: &str) -> Option<String> {
+                    T::env_var(prefix, field)
                 }
             }
         }

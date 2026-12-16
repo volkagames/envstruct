@@ -106,6 +106,14 @@ pub trait EnvParsePrimitive {
             default: default.map(|v| v.to_string()),
         }])
     }
+
+    /// The full name of the variable the field `field` reads when the type is read under `prefix`,
+    /// as the parse builds it (`name` and `flatten` included), or `None` when the type has no such
+    /// field. A dotted path names a field of a nested struct: `"ftps.port"`.
+    fn env_var(prefix: &str, field: &str) -> Option<String> {
+        let _ = (prefix, field);
+        None
+    }
 }
 
 /// The value of `parsed`, or `None` with its failure recorded in `sink`. Called by the derive for a

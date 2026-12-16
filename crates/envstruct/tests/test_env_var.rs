@@ -1,0 +1,112 @@
+#![allow(dead_code)]
+
+use envstruct::prelude::*;
+
+#[derive(EnvStruct, Debug, Default)]
+struct Ftps {
+    #[env(name = "listen")]
+    port: u16,
+    pasv_max: u16,
+}
+
+impl From<Ftps> for u16 {
+    fn from(ftps: Ftps) -> Self {
+        ftps.port
+    }
+}
+
+#[derive(EnvStruct, Debug)]
+struct App {
+    #[env(name = "min")]
+    pasv_min: u16,
+    #[env(flatten)]
+    enabled: Option<bool>,
+    #[env(skip)]
+    cache: u16,
+    ftps: Ftps,
+    replica: Option<Ftps>,
+    #[env(with = Ftps)]
+    mirror: u16,
+}
+
+#[test]
+fn a_renamed_field_names_the_variable_it_reads() {
+    // catches: building the name from the identifier (`APP_PASV_MIN`) instead of `name`
+    assert_eq!(App::env_var("APP", "pasv_min").as_deref(), Some("APP_MIN"));
+}
+
+#[test]
+fn a_flattened_field_reads_the_prefix_itself() {
+    // catches: concatenating the identifier onto the prefix (`APP_ENABLED`)
+    assert_eq!(App::env_var("APP", "enabled").as_deref(), Some("APP"));
+}
+
+#[test]
+fn an_unknown_or_skipped_field_names_nothing() {
+    // catches: a catch-all arm that concatenates whatever it is given
+    assert_eq!(App::env_var("APP", "pasv_mni"), None);
+    assert_eq!(App::env_var("APP", "cache"), None);
+    // a path past a primitive field names nothing either
+    assert_eq!(App::env_var("APP", "pasv_min.low"), None);
+}
+
+#[test]
+fn a_dotted_path_names_the_variable_of_a_nested_field() {
+    // catches: a rest that is ignored instead of handed to the field's type
+    assert_eq!(
+        App::env_var("APP", "ftps.port").as_deref(),
+        Some("APP_FTPS_LISTEN")
+    );
+    // through `Option`: catches `Option<T>` keeping the default `None`
+    assert_eq!(
+        App::env_var("APP", "replica.pasv_max").as_deref(),
+        Some("APP_REPLICA_PASV_MAX")
+    );
+    assert_eq!(App::env_var("APP", "ftps.nothing"), None);
+}
+
+#[test]
+fn a_field_read_with_its_own_parser_is_not_entered() {
+    assert_eq!(App::env_var("APP", "mirror").as_deref(), Some("APP_MIRROR"));
+    // catches: delegating a rest to the parser's type, which would give `APP_MIRROR_PASV_MAX`
+    assert_eq!(App::env_var("APP", "mirror.pasv_max"), None);
+}
+
+#[derive(EnvStruct, Debug)]
+struct Pair(u16, #[env(name = "second")] u16);
+
+#[test]
+fn a_tuple_field_is_named_by_its_index() {
+    // catches: matching a tuple field by anything but its index
+    assert_eq!(Pair::env_var("APP", "1").as_deref(), Some("APP_SECOND"));
+    assert_eq!(Pair::env_var("APP", "2"), None);
+}
+
+fn refine_range(range: &Range, ctx: &mut RefineCtx<'_>) {
+    if range.pasv_min > range.pasv_max {
+        let var = ctx.var("pasv_min").unwrap();
+        ctx.push(BasicIssue::new(var, BasicCode::Invalid, Severity::Error));
+    }
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = refine_range)]
+struct Range {
+    #[env(name = "min")]
+    pasv_min: u16,
+    #[env(name = "max")]
+    pasv_max: u16,
+}
+
+#[test]
+fn a_refine_names_the_variable_a_renamed_field_reads() {
+    // catches: `RefineCtx::var` concatenating the field onto the prefix (`APP_PASV_MIN`)
+    let vars = EnvVars::from([("APP_MIN", "9"), ("APP_MAX", "2")]);
+    let (value, issues) = Range::safe_parse(&vars, "APP");
+    assert!(value.is_none());
+    let found: Vec<_> = issues
+        .iter()
+        .map(|issue| (issue.var(), issue.code(), issue.severity()))
+        .collect();
+    assert_eq!(found, vec![("APP_MIN", "invalid", Severity::Error)]);
+}

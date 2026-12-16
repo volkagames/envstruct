@@ -237,7 +237,7 @@ impl EnvParseNested for Hand {
 
 fn refine_vault(vault: &Vault, ctx: &mut RefineCtx<'_>) {
     if vault.key.len() < 8 {
-        let issue = BasicIssue::new(ctx.var("key"), BasicCode::Invalid, Severity::Error)
+        let issue = BasicIssue::new(ctx.var("key").unwrap(), BasicCode::Invalid, Severity::Error)
             .with_value(vault.key.clone());
         ctx.push(issue);
     }
@@ -351,7 +351,7 @@ impl Issue for TooShort {
 }
 
 fn refine_lock(lock: &Lock, ctx: &mut RefineCtx<'_>) {
-    let var = ctx.var("key");
+    let var = ctx.var("key").unwrap();
     ctx.push(TooShort {
         var: var.clone(),
         key: lock.key.clone(),

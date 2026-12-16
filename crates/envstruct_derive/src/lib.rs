@@ -202,6 +202,7 @@ impl ToTokens for EnvStructInputReceiver {
                     .collect();
 
                 let collect_fn = collect_fn(fields, refine.as_ref());
+                let env_var_fn = env_var_fn(fields);
 
                 quote! {
                     #[allow(clippy::useless_conversion)]
@@ -221,6 +222,8 @@ impl ToTokens for EnvStructInputReceiver {
                         }
 
                         #collect_fn
+
+                        #env_var_fn
                     }
                 }
             }
@@ -369,7 +372,11 @@ fn collect_fn(
     let refine_call = refine.map(|refine| {
         quote_spanned! {refine.span() =>
             if __envstruct_complete {
-                #refine(&__envstruct_this, &mut ::envstruct::RefineCtx::new(__envstruct_prefix, sink));
+                #refine(&__envstruct_this, &mut ::envstruct::RefineCtx::new(
+                    __envstruct_prefix,
+                    sink,
+                    <Self as ::envstruct::EnvParseNested>::env_var,
+                ));
             }
         }
     });
@@ -390,6 +397,59 @@ fn collect_fn(
             let __envstruct_this = #this;
             #refine_call
             ::core::option::Option::Some(__envstruct_this)
+        }
+    }
+}
+
+/// Generates `env_var`: the head of the path, up to the first `.`, names a non-skipped field by its
+/// identifier (a tuple field by its index); alone it gives the name the parse reads, and with a
+/// rest it asks the field's type. A field read `with` a parser of its own has no fields to ask.
+fn env_var_fn(fields: &ast::Fields<EnvStructFieldReceiver>) -> proc_macro2::TokenStream {
+    let arms = fields
+        .iter()
+        .enumerate()
+        .filter(|(_, field)| !field.skip)
+        .map(|(index, field)| {
+            let key = field
+                .ident
+                .as_ref()
+                .map(|ident| syn::ext::IdentExt::unraw(ident).to_string())
+                .unwrap_or_else(|| index.to_string());
+            let var_name_expr = field.var_name_expr();
+            let name = quote! {
+                ::core::convert::AsRef::<str>::as_ref(&#var_name_expr).to_owned()
+            };
+            if field.with.is_some() {
+                quote! {
+                    (#key, ::core::option::Option::None) => ::core::option::Option::Some(#name),
+                }
+            } else {
+                let field_type = field.type_expr();
+                let nested = quote_spanned! {field.ty.span() =>
+                    #field_type::env_var(&name, rest)
+                };
+                quote! {
+                    (#key, rest) => {
+                        let name = #name;
+                        match rest {
+                            ::core::option::Option::None => ::core::option::Option::Some(name),
+                            ::core::option::Option::Some(rest) => #nested,
+                        }
+                    }
+                }
+            }
+        });
+
+    quote! {
+        fn env_var(prefix: &str, field: &str) -> ::core::option::Option<::std::string::String> {
+            let (head, rest) = match field.split_once('.') {
+                ::core::option::Option::Some((head, rest)) => (head, ::core::option::Option::Some(rest)),
+                ::core::option::Option::None => (field, ::core::option::Option::None),
+            };
+            match (head, rest) {
+                #( #arms )*
+                _ => ::core::option::Option::None,
+            }
         }
     }
 }

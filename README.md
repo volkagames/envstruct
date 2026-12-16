@@ -73,7 +73,8 @@ let config = Config::with_prefix_from_vars("MY_APP", [
 ```rust
 fn refine_ftps(env: &Ftps, ctx: &mut RefineCtx<'_>) {
     if env.pasv_min > env.pasv_max {
-        let var = ctx.var("pasv_min"); // MY_APP_FTPS_PASV_MIN
+        // the variable the field reads, `name` followed: MY_APP_FTPS_PASV_MIN
+        let Some(var) = ctx.var("pasv_min") else { return };
         ctx.push(BasicIssue::new(var, BasicCode::Invalid, Severity::Error));
     }
 }
@@ -96,7 +97,7 @@ for issue in &issues {
 ```
 
 - `#[env(gate)]` marks a switch (`bool`, or `Option<bool>` where unset is on). While it is off, every error about a variable of its struct, a `refine`'s included, becomes a warning: nothing reads the section. The struct is still built, a field that failed taking `Default::default()`, so every field of a gated struct implements `Default`. A default that does not parse is a fault of the program and stays an error, and so does an error about a variable two fields read.
-- `#[env(refine = path)]` runs `fn(&Self, &mut RefineCtx<'_>)` once every field of the struct parsed: checks across fields, which report through the context. With a field that failed the check does not run, in a section switched off too.
+- `#[env(refine = path)]` runs `fn(&Self, &mut RefineCtx<'_>)` once every field of the struct parsed: checks across fields, which report through the context. With a field that failed the check does not run, in a section switched off too. `ctx.var` takes a field, a dotted path for a field of a nested struct (`"ftps.port"`), and gives the variable it reads, or `None` for a name the struct does not have.
 - `Issue` is a trait: an application records issues of its own type with `RefineCtx::push`. The library's own is `BasicIssue`.
 - `Config::unknown_vars(&vars, "MY_APP", "MY_APP_")` lists the variables under a namespace that no field reads.
 

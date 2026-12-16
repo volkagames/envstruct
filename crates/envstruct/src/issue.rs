@@ -500,13 +500,23 @@ impl IssueSink {
 pub struct RefineCtx<'a> {
     prefix: &'a str,
     sink: &'a mut IssueSink,
+    env_var: fn(&str, &str) -> Option<String>,
 }
 
 impl<'a> RefineCtx<'a> {
-    /// A context for the struct read under `prefix`. Called by the derive.
+    /// A context for the struct read under `prefix`, naming its fields' variables with `env_var`,
+    /// the struct's `EnvParseNested::env_var`. Called by the derive.
     #[doc(hidden)]
-    pub fn new(prefix: &'a str, sink: &'a mut IssueSink) -> Self {
-        Self { prefix, sink }
+    pub fn new(
+        prefix: &'a str,
+        sink: &'a mut IssueSink,
+        env_var: fn(&str, &str) -> Option<String>,
+    ) -> Self {
+        Self {
+            prefix,
+            sink,
+            env_var,
+        }
     }
 
     /// The prefix the struct was read under.
@@ -514,10 +524,19 @@ impl<'a> RefineCtx<'a> {
         self.prefix
     }
 
-    /// The full name of `name` under the struct's prefix, as the parse builds it: `domain` under
-    /// `APP_S3` is `APP_S3_DOMAIN`.
-    pub fn var(&self, name: &str) -> String {
-        concat_env_name(self.prefix, name)
+    /// The full name of the variable the struct's field `field` reads, as the parse builds it:
+    /// the field `domain` under `APP_S3` is `APP_S3_DOMAIN`, and with `#[env(name = "host")]` it
+    /// is `APP_S3_HOST`.
+    ///
+    /// A dotted path names a field of a nested struct: `"ftps.port"` is the variable of the field
+    /// `port` of the field `ftps`. A tuple field is named by its index, `"0"`.
+    ///
+    /// # Returns
+    ///
+    /// `None` for a field the struct does not have, a skipped one, or a path that goes on past a
+    /// field that is not a struct (or is read `with` a parser of its own).
+    pub fn var(&self, field: &str) -> Option<String> {
+        (self.env_var)(self.prefix, field)
     }
 
     /// Records `issue`; an error about a variable of a section switched off is softened.

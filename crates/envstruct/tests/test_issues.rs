@@ -105,7 +105,7 @@ fn an_issue_shows_the_value_that_does_not_parse() {
 
 fn refine_ftps(env: &Ftps, ctx: &mut RefineCtx<'_>) {
     if env.pasv_min > env.pasv_max {
-        let var = ctx.var("pasv_min");
+        let var = ctx.var("pasv_min").unwrap();
         ctx.push(BasicIssue::new(var, BasicCode::Invalid, Severity::Error));
     }
 }
@@ -200,11 +200,11 @@ fn a_gate_that_does_not_parse_is_an_error_and_softens_nothing() {
 
 fn refine_server(env: &Server, ctx: &mut RefineCtx<'_>) {
     if env.ftps.port != 21 && env.public_host.is_empty() {
-        let var = ctx.var("ftps_port");
-        ctx.push(BasicIssue::ignored(var, ctx.var("public_host")));
+        let var = ctx.var("ftps.port").unwrap();
+        ctx.push(BasicIssue::ignored(var, ctx.var("public_host").unwrap()));
     }
     if env.ftps.pasv_max > env.port {
-        let var = ctx.var("ftps_pasv_max");
+        let var = ctx.var("ftps.pasv_max").unwrap();
         ctx.push(BasicIssue::new(var, BasicCode::Invalid, Severity::Error));
     }
 }
