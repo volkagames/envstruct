@@ -3,25 +3,23 @@ use pastey::paste;
 
 /// Trait for parsing nested environment variables.
 ///
-/// The derive reads every field of the struct; its attributes say which variable a field
-/// reads. A nested struct contributes its own part to the name: `db` under `"APP"` reads
-/// `APP_DSN` for its field `dsn`.
+/// Each field reads its own name under the prefix, and a nested struct adds its field's name:
+/// `db` under `"APP"` reads `APP_DB_DSN` for its field `dsn`, and `APP_DSN` with
+/// `#[env(flatten)]`. The attributes change the name a field reads, or read none.
 ///
 /// # Examples
 ///
-/// ```rust doctest
+/// ```
 /// use envstruct::prelude::*;
 ///
 /// #[derive(EnvStruct)]
 /// struct Config {
-///     // reads APP_LISTEN, not APP_PORT
-///     #[env(name = "listen")]
+///     #[env(name = "listen")] // APP_LISTEN, not APP_PORT
 ///     port: u16,
-///     // its own fields are read straight under APP: dsn reads APP_DSN
-///     #[env(flatten)]
-///     db: Db,
-///     // reads no variable at all, and takes `Default::default()`
-///     #[env(skip)]
+///     primary: Db, // APP_PRIMARY_DSN
+///     #[env(flatten)] // APP_DSN
+///     replica: Db,
+///     #[env(skip)] // reads nothing, takes `Default::default()`
 ///     cache: Vec<String>,
 /// }
 ///
@@ -30,13 +28,17 @@ use pastey::paste;
 ///     dsn: String,
 /// }
 ///
-/// let config = Config::with_prefix_from_vars(
-///     "APP",
-///     [("APP_LISTEN", "8080"), ("APP_DSN", "postgres://db")],
-/// )
+/// let config = Config::with_prefix_from_vars("APP", [
+///     ("APP_LISTEN", "8080"),
+///     ("APP_PORT", "1"),
+///     ("APP_PRIMARY_DSN", "postgres://primary"),
+///     ("APP_DSN", "postgres://replica"),
+///     ("APP_CACHE", "x"),
+/// ])
 /// .unwrap();
 /// assert_eq!(config.port, 8080);
-/// assert_eq!(config.db.dsn, "postgres://db");
+/// assert_eq!(config.primary.dsn, "postgres://primary");
+/// assert_eq!(config.replica.dsn, "postgres://replica");
 /// assert!(config.cache.is_empty());
 /// ```
 pub trait EnvParseNested {
@@ -64,7 +66,7 @@ pub trait EnvParseNested {
     ///
     /// # Examples
     ///
-    /// ```rust doctest
+    /// ```
     /// use envstruct::prelude::*;
     ///
     /// #[derive(EnvStruct)]
@@ -73,8 +75,8 @@ pub trait EnvParseNested {
     ///     port: u16,
     /// }
     ///
-    /// // this reads the process environment: `ENVSTRUCT_DOCTEST_UNSET_PORT` is
-    /// // set nowhere, so the field takes its declared default
+    /// // nothing is set under this prefix, so `port` takes its default; tests use
+    /// // `with_prefix_from_vars`, which reads no process variable
     /// let config = Config::with_prefix("ENVSTRUCT_DOCTEST_UNSET").unwrap();
     /// assert_eq!(config.port, 8080);
     /// ```
@@ -98,7 +100,7 @@ pub trait EnvParseNested {
     ///
     /// # Examples
     ///
-    /// ```rust doctest
+    /// ```
     /// use envstruct::prelude::*;
     ///
     /// #[derive(EnvStruct)]
@@ -133,7 +135,7 @@ pub trait EnvParseNested {
     ///
     /// # Examples
     ///
-    /// ```rust doctest
+    /// ```
     /// use envstruct::prelude::*;
     ///
     /// #[derive(EnvStruct)]
@@ -192,7 +194,7 @@ pub trait EnvParseNested {
     ///
     /// # Examples
     ///
-    /// ```rust doctest
+    /// ```
     /// use envstruct::prelude::*;
     ///
     /// #[derive(EnvStruct)]
@@ -347,7 +349,7 @@ impl<T: EnvParseNested> EnvParseNested for Option<T> {
 ///
 /// # Examples
 ///
-/// ```rust doctest
+/// ```
 /// use envstruct::prelude::*;
 ///
 /// // both sides are uppercased and meet at a `_`

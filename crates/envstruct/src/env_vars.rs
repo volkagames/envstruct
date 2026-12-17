@@ -59,12 +59,10 @@ impl EnvVars {
     ///
     /// # Examples
     ///
-    /// ```rust doctest
+    /// ```
     /// use envstruct::prelude::*;
     ///
-    /// // `process()` reads the environment of the current process...
     /// assert!(EnvVars::process().is_process());
-    /// // ...while a fixed set does not
     /// assert!(!EnvVars::from([("A", "1")]).is_process());
     /// ```
     pub fn is_process(&self) -> bool {
@@ -80,7 +78,7 @@ impl EnvVars {
     ///
     /// # Examples
     ///
-    /// ```rust doctest
+    /// ```
     /// use envstruct::prelude::*;
     ///
     /// let vars = EnvVars::from([("A", "1")]);

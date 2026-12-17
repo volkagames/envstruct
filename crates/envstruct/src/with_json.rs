@@ -8,7 +8,7 @@ use crate::*;
 ///
 /// # Examples
 ///
-/// ```rust doctest
+/// ```
 /// use envstruct::prelude::*;
 ///
 /// #[derive(serde::Deserialize)]

@@ -8,7 +8,7 @@ use std::{collections::HashMap, str::FromStr};
 /// A field of this type gathers every variable under its name into a map, the last part of
 /// each name being the key:
 ///
-/// ```rust doctest
+/// ```
 /// use envstruct::prelude::*;
 ///
 /// #[derive(EnvStruct)]
@@ -29,7 +29,7 @@ use std::{collections::HashMap, str::FromStr};
 ///
 /// A key given twice:
 ///
-/// ```rust doctest
+/// ```
 /// use envstruct::prelude::*;
 ///
 /// #[derive(EnvStruct, Debug)]
@@ -45,7 +45,7 @@ use std::{collections::HashMap, str::FromStr};
 /// .unwrap_err();
 /// match err {
 ///     EnvStructError::DuplicateKey { var_name, first } => {
-///         // the later name is reported with the earliest one that gave the key
+///         // in name order, `APP_PORTS_01` comes first: the later one is reported
 ///         assert_eq!(var_name, "APP_PORTS_1");
 ///         assert_eq!(first, "APP_PORTS_01");
 ///     }

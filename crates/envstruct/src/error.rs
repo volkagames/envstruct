@@ -9,7 +9,7 @@ const CAPTION: &str = "Configuration from environment variables failed";
 ///
 /// # Examples
 ///
-/// ```rust doctest
+/// ```
 /// use envstruct::prelude::*;
 ///
 /// #[derive(EnvStruct, Debug)]

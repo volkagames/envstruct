@@ -37,7 +37,7 @@ pub trait EnvStructUsage: EnvParseNested {
     ///
     /// # Examples
     ///
-    /// ```rust doctest
+    /// ```
     /// use envstruct::prelude::*;
     ///
     /// #[derive(EnvStruct)]
@@ -57,9 +57,6 @@ pub trait EnvStructUsage: EnvParseNested {
     ///         " APP_HOST | String |\n",
     ///     ),
     /// );
-    /// // the table names each variable and quotes its default
-    /// assert!(usage.contains("APP_PORT"));
-    /// assert!(usage.contains(r#""8080""#));
     /// ```
     fn usage_with_prefix(prefix: impl AsRef<str>) -> Result<String, EnvStructError> {
         let mut rows = vec![HEADERS.map(String::from)];

@@ -8,10 +8,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 ///
 /// ## A type of your own
 ///
-/// ```rust doctest
+/// ```
 /// use envstruct::prelude::*;
 ///
-/// #[derive(Debug)]
 /// struct Percent(u8);
 ///
 /// impl EnvParsePrimitive for Percent {
@@ -24,24 +23,24 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 ///     }
 /// }
 ///
-/// #[derive(EnvStruct, Debug)]
+/// #[derive(EnvStruct)]
 /// struct Config {
 ///     #[env(default = "50%")]
 ///     load: Percent,
 /// }
 ///
 /// // an unset variable takes the declared default through `parse` too
-/// let config = Config::from_vars(Vec::<(&str, &str)>::new()).unwrap();
+/// let config = Config::from_vars::<&str, &str>([]).unwrap();
 /// assert_eq!(config.load.0, 50);
 ///
 /// // a value the parser refuses is a parse error on the variable
-/// let err = Config::from_vars([("LOAD", "120%")]).unwrap_err();
-/// assert!(matches!(err, EnvStructError::ParseEnvError { .. }));
+/// let parsed = Config::from_vars([("LOAD", "120%")]);
+/// assert!(matches!(parsed, Err(EnvStructError::ParseEnvError { .. })));
 /// ```
 ///
 /// ## Built-in formats
 ///
-/// ```rust doctest
+/// ```
 /// use envstruct::prelude::*;
 /// use std::collections::{BTreeMap, HashSet};
 ///
@@ -57,7 +56,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 /// let config = Config::from_vars([
 ///     ("PORTS", "80,443"),
 ///     ("LIMITS", "a=1;b=2"),
-///     ("TAGS", "x;y"), // a set is separated by `;`
+///     ("TAGS", "x;y"), // lists split on `,`, maps and sets on `;`
 ///     ("DEBUG", "true"),
 /// ])
 /// .unwrap();
@@ -73,7 +72,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 ///
 /// The derive on an enum reads its value with its own `std::str::FromStr`.
 ///
-/// ```rust doctest
+/// ```
 /// use envstruct::prelude::*;
 ///
 /// #[derive(EnvStruct, Debug, PartialEq)]
