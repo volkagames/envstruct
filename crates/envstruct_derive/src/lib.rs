@@ -285,8 +285,9 @@ impl ToTokens for EnvStructInputReceiver {
 
         // The generated code calls trait functions on the field types (`u16::parse_from_env_vars`),
         // which resolve only with the traits in scope. A user who imports just the derive has the
-        // prelude nowhere, so the impl shares a block with the two trait imports; `as _` binds no
-        // name, shadowing nothing of the user's.
+        // prelude nowhere, so the impl shares a block with the trait imports; `as _` binds no name,
+        // shadowing nothing of the user's. `EnvParseNested` is in scope inside its own impl
+        // already; it is imported too, so the block does not lean on that rule.
         tokens.extend(quote! {
             const _: () = {
                 use ::envstruct::{EnvParseNested as _, EnvParsePrimitive as _};

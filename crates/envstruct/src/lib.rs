@@ -40,7 +40,7 @@ pub use usage::*;
 pub use with_from_str::*;
 // the module exists only with the feature: a glob of a missing module fails the build
 #[cfg(feature = "serde_json")]
-pub use with_json::*;
+pub use {env_json::*, with_json::*};
 
 pub use envstruct_derive::*;
 

@@ -107,3 +107,14 @@ fn the_derive_compiles_and_parses_with_only_the_derive_imported() {
     let (root, issues) = user::Root::safe_parse(&vars, "APP");
     assert!(root.is_some(), "{issues:?}");
 }
+
+// catches: a public type reachable only through the prelude, which a user who imports by path
+// cannot name
+#[allow(dead_code)]
+type RootPaths = (
+    envstruct::EnvJson<Vec<u8>>,
+    envstruct::WithJson<Vec<u8>>,
+    envstruct::EnvMap<String, u16>,
+    envstruct::WithFromStr<u16>,
+    envstruct::EnvVars,
+);
