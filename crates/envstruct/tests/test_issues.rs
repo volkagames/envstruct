@@ -1250,3 +1250,117 @@ fn a_direct_parse_keeps_an_error_about_the_prefix_a_flattened_switch_reads_an_er
         vec![issue("APP_PINNED", "rejected", Severity::Error)]
     );
 }
+
+#[derive(EnvStruct, Debug, Default)]
+struct Spool {
+    #[env(gate)]
+    enabled: bool,
+    #[env(default = 1)]
+    depth: u16,
+}
+
+#[derive(EnvStruct, Debug, Default)]
+struct Relay {
+    #[env(gate)]
+    enabled: bool,
+    #[env(default = 1)]
+    port: u16,
+    spool: Spool,
+}
+
+/// Rejects every name of the two sections, so each outcome shows which of them stands off.
+fn refine_relay(_: &RelayRoot, ctx: &mut RefineCtx<'_>) {
+    for field in [
+        "relay",
+        "relay.enabled",
+        "relay.spool",
+        "relay.spool.enabled",
+    ] {
+        let var = ctx.var(field).unwrap();
+        ctx.push(BasicIssue::new(var, BasicCode::Rejected, Severity::Error));
+    }
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = refine_relay)]
+struct RelayRoot {
+    relay: Relay,
+}
+
+#[test]
+fn an_inner_section_off_inside_one_on_softens_only_its_own_prefix() {
+    // catches: the inner switch standing off for its own variable, or the inner section off
+    // switching off the outer prefix, which the outer section's fields still on read
+    let vars = EnvVars::from([
+        ("APP_RELAY_ENABLED", "true"),
+        ("APP_RELAY_SPOOL_ENABLED", "false"),
+    ]);
+    let (_, issues) = RelayRoot::safe_parse(&vars, "APP");
+    assert_eq!(
+        summary(&issues),
+        vec![
+            issue("APP_RELAY", "rejected", Severity::Error),
+            issue("APP_RELAY_ENABLED", "rejected", Severity::Error),
+            issue("APP_RELAY_SPOOL", "rejected", Severity::Warning),
+            issue("APP_RELAY_SPOOL_ENABLED", "rejected", Severity::Error),
+        ]
+    );
+}
+
+#[test]
+fn a_section_off_switches_off_the_switch_of_a_section_inside_it() {
+    // catches: the inner switch kept as a switch once the outer section is off, though nothing
+    // reads it then; and the outer switch softened for its own variable
+    let vars = EnvVars::from([
+        ("APP_RELAY_ENABLED", "false"),
+        ("APP_RELAY_SPOOL_ENABLED", "false"),
+    ]);
+    let (value, issues) = RelayRoot::safe_parse(&vars, "APP");
+    assert!(value.is_none());
+    assert_eq!(
+        summary(&issues),
+        vec![
+            issue("APP_RELAY", "rejected", Severity::Warning),
+            issue("APP_RELAY_ENABLED", "rejected", Severity::Error),
+            issue("APP_RELAY_SPOOL", "rejected", Severity::Warning),
+            issue("APP_RELAY_SPOOL_ENABLED", "rejected", Severity::Warning),
+        ]
+    );
+}
+
+#[derive(EnvStruct, Debug, Default)]
+struct SwitchReader {
+    #[env(name = "enabled")]
+    raw: Option<String>,
+}
+
+fn refine_watched(_: &Watched, ctx: &mut RefineCtx<'_>) {
+    for field in ["mail", "mail.enabled"] {
+        let var = ctx.var(field).unwrap();
+        ctx.push(BasicIssue::new(var, BasicCode::Rejected, Severity::Error));
+    }
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = refine_watched)]
+struct Watched {
+    mail: Mail,
+    #[env(name = "mail")]
+    reader: SwitchReader,
+}
+
+#[test]
+fn a_switch_another_field_still_on_reads_keeps_the_prefix_an_error() {
+    // catches: softening by the switched-off section alone, while a field outside it, still on,
+    // reads the switch's variable under the same prefix
+    let vars = EnvVars::from([("APP_MAIL_ENABLED", "false")]);
+    let (value, issues) = Watched::safe_parse(&vars, "APP");
+    assert!(value.is_none());
+    assert_eq!(
+        summary(&issues),
+        vec![
+            issue("APP_MAIL", "rejected", Severity::Error),
+            issue("APP_MAIL_ENABLED", "rejected", Severity::Error),
+        ]
+    );
+}

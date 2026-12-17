@@ -462,13 +462,6 @@ struct Inactive {
     switch: bool,
 }
 
-impl Inactive {
-    /// Whether this remembered name stands switched off for an error about `var`.
-    fn off_for(&self, var: &str) -> bool {
-        covers(&self.name, var) && !(self.switch && self.name == var)
-    }
-}
-
 /// A position in the sink, taken where a struct's parse starts. Called by the derive.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy)]
@@ -550,7 +543,7 @@ impl IssueSink {
         let gate = self
             .inactive
             .iter()
-            .find(|inactive| softens && inactive.off_for(issue.var()))
+            .find(|inactive| softens && covers(&inactive.name, issue.var()))
             .map(|inactive| inactive.gate.clone());
         match gate {
             Some(gate) => self.issues.push(Box::new(Softened { inner: issue, gate })),
@@ -576,7 +569,7 @@ impl IssueSink {
             let off = self
                 .inactive
                 .iter()
-                .filter(|other| other.name == name && other.off_for(var))
+                .filter(|other| other.name == name)
                 .count();
             if listed > off {
                 return false;
