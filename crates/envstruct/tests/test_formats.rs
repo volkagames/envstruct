@@ -41,7 +41,6 @@ fn durations_with_units() {
 #[test]
 fn bad_durations_are_refused() {
     for value in [
-        "",
         "1x",
         "h",
         "1h30",
@@ -56,6 +55,11 @@ fn bad_durations_are_refused() {
             "`{value}` parsed"
         );
     }
+    // an empty value counts as unset, so the duration parser never sees it: the field is missing
+    assert!(matches!(
+        Timeout::from_vars([("TIMEOUT", "")]),
+        Err(EnvStructError::MissingEnvVar(_))
+    ));
 }
 
 // catches: a declared default taken as the value without running the parser over it,
@@ -151,13 +155,18 @@ fn friendly_booleans() {
 // catches: the parser reading `2` or `maybe` as a boolean
 #[test]
 fn bad_booleans_are_refused() {
-    for value in ["maybe", "2", ""] {
+    for value in ["maybe", "2"] {
         let parsed = Flag::from_vars([("ON", value)]);
         assert!(
             matches!(parsed, Err(EnvStructError::ParseEnvError { .. })),
             "`{value}` parsed"
         );
     }
+    // an empty value counts as unset, so the bool parser never sees it: the field is missing
+    assert!(matches!(
+        Flag::from_vars([("ON", "")]),
+        Err(EnvStructError::MissingEnvVar(_))
+    ));
 }
 
 // catches: a new std type left without an impl, so the derive fails or the value

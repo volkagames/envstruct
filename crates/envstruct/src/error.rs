@@ -63,7 +63,7 @@ pub enum EnvStructError {
     /// Error that occurs when an expected environment variable is missing.
     ///
     /// The string is the name of the missing environment variable.
-    #[error("{CAPTION}. Environment variable `{0}` is not present")]
+    #[error("{CAPTION}. Environment variable `{0}` is not set or is empty")]
     MissingEnvVar(String),
 
     /// Error that occurs when an environment variable key has an invalid format.

@@ -225,14 +225,24 @@ pub fn collected<T>(parsed: Result<T, EnvStructError>, sink: &mut IssueSink) -> 
     }
 }
 
-/// Parses the fetched `value` of `var_name`, falling back to `default` only when the
-/// variable is not set: a value that is not valid unicode is an error, never replaced.
+/// Parses the fetched `value` of `var_name`, falling back to `default` when the variable is not
+/// set or its value is empty after trimming: compose files and Helm charts leave a variable
+/// empty to mean unset. A value that is not valid unicode is an error, never replaced.
 pub(crate) fn parse_var<T>(
     var_name: &str,
     value: Result<String, std::env::VarError>,
     default: Option<&str>,
     parse: impl Fn(&str) -> Result<T, BoxError>,
 ) -> Result<T, EnvStructError> {
+    // `NotPresent` carries no data, so an empty value can become it unchanged: from here the
+    // variable reads as unset, taking its default or reporting `MissingEnvVar`
+    let value = value.and_then(|v| {
+        if v.trim().is_empty() {
+            Err(std::env::VarError::NotPresent)
+        } else {
+            Ok(v)
+        }
+    });
     match value {
         Ok(value) => parse(&value).map_err(|e| EnvStructError::ParseEnvError {
             var_name: var_name.to_owned(),

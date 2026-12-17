@@ -33,6 +33,9 @@
   `features = [...]` list that names it no longer builds: remove it.
 - `HashSet` splits its items on `,`, as `Vec` does, instead of `;`: a set read from `a;b` is now one
   item. Maps still split entries on `;`.
+- A variable set to an empty value, or to whitespace only, counts as unset: a field takes its default, an
+  `Option` is `None`, a required field is `missing`, a map skips the entry. An `Option<String>` read from
+  `NAME=` was `Some("")` and is now `None`.
 
 ### Added
 

@@ -113,9 +113,11 @@ where
         } else {
             format!("{var_name}_")
         };
-        // `vars()` panics on any non-UTF-8 name in the process, even one outside the prefix
+        // `vars()` panics on any non-UTF-8 name in the process, even one outside the prefix;
+        // a variable whose value is empty after trimming counts as unset, so it is no entry
         let mut names: Vec<_> = vars
             .vars_os()
+            .filter(|(_, value)| value_is_set(value))
             .filter_map(|(k, _)| match k.into_string() {
                 Ok(k) => {
                     let key = k.strip_prefix(&prefix)?.trim_start_matches('_').to_string();

@@ -144,6 +144,19 @@ assert_eq!(codes, ["invalid", "rejected"]);
 
 The fail-fast `parse_from_env_vars`, `with_prefix` and `from_vars` keep their behaviour: they stop at the first failure and run no `refine` and no `gate`.
 
+## Empty values
+
+A variable set to an empty value, or to whitespace only, counts as unset; compose files and charts set such values to leave a setting out. A field then takes its default, an `Option` is `None`, a required field is `missing`, and a map skips the entry.
+
+| Field | `VAR=` gives |
+|---|---|
+| a field with a default | the default |
+| an `Option` | `None` |
+| a required field | `missing` |
+| a map entry | skipped |
+
+A declared `default = ""` is the program's own value and still applies: a field with it takes that empty default, as with any unset variable.
+
 ## Secret variables
 
 `#[env(secret)]` marks a field whose variables hold secrets; on a nested struct, a map or an `Option` it marks every variable below it. Their values are shown nowhere:

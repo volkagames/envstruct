@@ -322,7 +322,7 @@ impl std::fmt::Display for BasicIssue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let var = &self.var;
         match &self.code {
-            BasicCode::Missing => write!(f, "`{var}` is not set"),
+            BasicCode::Missing => write!(f, "`{var}` is not set or is empty"),
             BasicCode::Invalid => match &self.value {
                 Some(value) => write!(f, "`{var}`: value `{value}` does not parse"),
                 None => write!(f, "`{var}` does not parse"),
@@ -444,7 +444,7 @@ impl std::fmt::Display for Hidden {
             first: String::new(),
         };
         if code == BasicCode::Missing.as_str() {
-            write!(f, "`{var}` is not set")
+            write!(f, "`{var}` is not set or is empty")
         } else if code == BasicCode::Invalid.as_str() && self.had_value {
             write!(f, "`{var}`: value `{SECRET_VALUE}` does not parse")
         } else if code == BasicCode::Invalid.as_str() {
@@ -1211,6 +1211,9 @@ pub trait EnvStructIssues: EnvParseNested {
             .collect();
         let unknown = vars
             .vars_os()
+            // an empty value counts as unset: a variable left empty by compose or Helm is not a
+            // variable the program was meant to read, so it is not unknown either
+            .filter(|(_, value)| value_is_set(value))
             .map(|(name, _)| name.to_string_lossy().into_owned())
             .filter(|name| name.starts_with(namespace))
             .filter(|name| !known.iter().any(|pattern| reads(pattern, name)))

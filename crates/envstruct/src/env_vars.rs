@@ -139,14 +139,23 @@ impl EnvVars {
     /// every name under its prefix, a plain name only itself.
     ///
     /// A name that is not valid unicode is matched through its lossy form, so one under a map's
-    /// prefix counts as set and the map reports it.
+    /// prefix counts as set and the map reports it. A variable whose value is empty after
+    /// trimming does not count as set, so a nested optional struct whose variables are all empty
+    /// reads as absent.
     pub(crate) fn any_read_by(&self, pattern: &str) -> bool {
         if !pattern.ends_with('*') {
-            return self.var_os(pattern).is_some();
+            let value = self.var_os(pattern);
+            return value.is_some_and(|value| value_is_set(&value));
         }
         self.vars_os()
-            .any(|(name, _)| reads(pattern, &name.to_string_lossy()))
+            .any(|(name, value)| reads(pattern, &name.to_string_lossy()) && value_is_set(&value))
     }
+}
+
+/// Whether a variable's value counts as set: compose files and Helm charts leave a variable
+/// empty, or to whitespace, to mean unset, so such a value is not a value read.
+pub(crate) fn value_is_set(value: &OsStr) -> bool {
+    !value.to_string_lossy().trim().is_empty()
 }
 
 /// Whether the field name `pattern` reads `var`: a map's `PREFIX_*` reads every name under its
