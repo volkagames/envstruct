@@ -37,8 +37,7 @@ fn fields_reading_one_variable_warn_once_before_the_parse() {
     assert_eq!(config.again, "db.local");
 }
 
-// catches: the `shared` warning recorded after the parse's own issues, and map patterns
-// compared by name
+// catches: the `shared` warning recorded after the parse's own issues
 #[derive(EnvStruct, Debug)]
 struct DbPort {
     port: u16,
@@ -70,8 +69,8 @@ fn the_shared_warning_precedes_the_parse_issues() {
 }
 
 // catches: the warning raised for distinct names, or for a map's `PREFIX_*` pattern: two maps
-// under one prefix share the pattern, and a map beside a field whose name starts under its
-// prefix share no name
+// under one prefix share the pattern, and a field whose name falls under a map's prefix is read
+// by the map too but is not compared with its pattern
 #[derive(EnvStruct, Debug)]
 struct Maps {
     host: String, // APP_HOST
@@ -186,5 +185,32 @@ fn a_set_variable_under_a_map_pattern_names_itself() {
     assert_eq!(
         issue.message(),
         Some("required because `APP_EXTRA_TAGS_A` is set")
+    );
+}
+
+// catches: the explanation naming the first set variable in field order instead of the lowest
+// name
+#[derive(EnvStruct, Debug)]
+struct Server {
+    port: u16,    // APP_SRV_PORT, listed first
+    host: String, // APP_SRV_HOST, the lower name
+    name: String, // APP_SRV_NAME, missing
+}
+
+#[derive(EnvStruct, Debug)]
+struct OptionalServer {
+    srv: Option<Server>,
+}
+
+#[test]
+fn the_explanation_names_the_lowest_set_variable() {
+    let vars = EnvVars::from([("APP_SRV_PORT", "80"), ("APP_SRV_HOST", "h")]);
+    let (value, report) = OptionalServer::parse("APP", &vars);
+    assert!(value.is_none());
+    let issue = report.errors().next().expect("the missing name");
+    assert_eq!(issue.var(), "APP_SRV_NAME");
+    assert_eq!(
+        issue.message(),
+        Some("required because `APP_SRV_HOST` is set")
     );
 }

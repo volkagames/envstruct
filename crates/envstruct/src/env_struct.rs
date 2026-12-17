@@ -232,7 +232,7 @@ impl<T: EnvParseNested> EnvStruct for T {}
 
 /// The plain variable names `listed` holds more than once, each once and in the order first
 /// listed: a map's `PREFIX_*` reads a whole prefix, so it is never named here, and a name under
-/// one map's prefix beside the map is no duplicate of the pattern.
+/// one map's prefix beside the map is read by the map too but is not compared with the pattern.
 fn shared_names(listed: &[String]) -> Vec<String> {
     let mut seen: Vec<&str> = Vec::new();
     let mut shared: Vec<&str> = Vec::new();
