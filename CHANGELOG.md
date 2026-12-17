@@ -29,6 +29,8 @@
 - A value that is not valid unicode is an error even when the field has a default; it took the default
   before, without a word. `EnvStructError::InvalidVarFormat`, which holds the variable's name, now reads
   "Environment variable `NAME` is not valid unicode" instead of calling the name a value.
+- The `env_uppercase` feature is gone. Names were always uppercased, with or without it; a
+  `features = [...]` list that names it no longer builds: remove it.
 
 ### Added
 
@@ -60,6 +62,9 @@ still stop at the first failure and run no `refine` and no `gate`.
 - `Severity` and `BasicCode` are `#[non_exhaustive]`, so new kinds of issue are no break.
 - `EnvJson` implements `Debug`, `Clone`, `Default`, `PartialEq` and `Eq` when its value does, so a
   struct holding one derives them; `Default` lets it stand in a section a `gate` switches off.
+- `#[env(from_str)]` reads a field of any type that implements `FromStr`; `WithFromStr<T>` is the
+  same parser for `with`.
+- The derive compiles without the prelude: `use envstruct::EnvStruct;` is enough to derive it.
 
 `#[env(secret)]` marks a field whose variables hold secrets, in both parses. Their values are shown
 nowhere the library shows a value: not in errors, not in issues, not in the usage table. What the
