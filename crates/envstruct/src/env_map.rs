@@ -5,6 +5,13 @@ use std::{collections::HashMap, str::FromStr};
 #[derive(Debug, Clone)]
 pub struct EnvMap<K, V>(pub HashMap<K, V>);
 
+/// An empty map, so that an `EnvMap` field can sit in a struct with a `#[env(gate)]`.
+impl<K, V> Default for EnvMap<K, V> {
+    fn default() -> Self {
+        Self(HashMap::new())
+    }
+}
+
 impl<K, V> AsRef<HashMap<K, V>> for EnvMap<K, V> {
     /// Returns a reference to the underlying `HashMap`.
     fn as_ref(&self) -> &HashMap<K, V> {

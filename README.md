@@ -96,8 +96,16 @@ for issue in &issues {
 }
 ```
 
-- `#[env(gate)]` marks a switch (`bool`, or `Option<bool>` where unset is on). While it is off, every error about a variable of its struct, a `refine`'s included, becomes a warning: nothing reads the section. The struct is still built, a field that failed taking `Default::default()`, so every field of a gated struct implements `Default`. A default that does not parse is a fault of the program and stays an error, and so does an error about a variable two fields read.
-- `#[env(refine = path)]` runs `fn(&Self, &mut RefineCtx<'_>)` once every field of the struct parsed: checks across fields, which report through the context. With a field that failed the check does not run, in a section switched off too. `ctx.var` takes a field, a dotted path for a field of a nested struct (`"ftps.port"`), and gives the variable it reads (for a nested struct or a map, the prefix it reads under), or `None` for a name the struct does not have: a mistake in the code, which `expect` turns into a panic the check's first run shows.
+- `#[env(gate)]` marks a switch (`bool`, or `Option<bool>` where unset is on). While it is off nothing reads the section, so what is recorded while the section is parsed is switched off:
+
+  | Recorded while the section is parsed | While a switch is off |
+  |---|---|
+  | an unset variable | not reported |
+  | a default that does not parse | stays an error: a fault of the program |
+  | any other error, its own `refine`'s and the gates' included | a warning |
+
+  The struct is still built: a field that failed takes its declared default, else `Default::default()`, so a field of a gated struct without a default implements `Default`. A declared default that cannot build the field is an error, and so is a failure to list the section's variables. The checks of a struct a default builds report nothing: they would judge defaults.
+- `#[env(refine = path)]` runs `fn(&Self, &mut RefineCtx<'_>)` once every field of the struct parsed: checks across fields, which report through the context. With a field of its own that failed the check does not run, in a section switched off too. It still runs while a section below is off, which may then hold stand-ins: a check that reads such a section looks at its switch first, or it judges stand-ins and reports a false error. An error it records about a variable of a section switched off becomes a warning, unless another field reads the same variable; a map of the section reads every name under its prefix, so an error about such a name becomes one too. `ctx.var` takes a field, a dotted path for a field of a nested struct (`"ftps.port"`), and gives the variable it reads (for a nested struct or a map, the prefix it reads under), or `None` for a name the struct does not have: a mistake in the code, which `expect` turns into a panic the check's first run shows.
 - `Issue` is a trait: an application records issues of its own type with `RefineCtx::push`. The library's own is `BasicIssue`.
 - `Config::unknown_vars(&vars, "MY_APP", "MY_APP_")` lists the variables under a namespace that no field reads.
 

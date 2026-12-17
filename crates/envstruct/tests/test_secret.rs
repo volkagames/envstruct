@@ -479,3 +479,31 @@ fn an_entries_error_of_a_secret_field_is_hidden() {
         assert!(!text.contains("SECRET-"), "{text}");
     }
 }
+
+#[derive(EnvStruct, Debug)]
+struct One {
+    a: u16,
+}
+
+#[derive(EnvStruct, Debug)]
+struct SecretStandIn {
+    #[env(flatten, gate)]
+    pin: Option<bool>,
+    // a default the nested struct does not read: its stand-in fails, and the error names it
+    #[env(secret, default = "SECRET-9")]
+    pair: One,
+}
+
+#[test]
+fn the_default_of_a_secret_stand_in_is_hidden() {
+    // catches recording the error of a stand-in that cannot be built outside the secret field:
+    // it would show the default as its value
+    let vars = EnvVars::from([("APP", "false"), ("APP_PAIR_A", "SECRET-10")]);
+    let (value, issues) = SecretStandIn::safe_parse(&vars, "APP");
+    assert!(value.is_none());
+    assert!(issues.iter().any(|issue| issue.code() == "invalid_default"));
+    for issue in &issues {
+        let text = format!("{} {:?}", shown(&**issue), issue.value());
+        assert!(!text.contains("SECRET-"), "{text}");
+    }
+}
