@@ -41,3 +41,16 @@ fn test_non_zero() {
         assert_eq!(report[0].code(), &Code::Invalid);
     }
 }
+
+// catches: a non-zero integer parsing the raw text, where every other number is trimmed: a value
+// mounted from a file ends in a newline
+#[test]
+fn a_non_zero_number_is_trimmed_like_any_number() {
+    #[derive(EnvStruct, Debug)]
+    pub struct Config {
+        pub workers: NonZeroU64,
+    }
+
+    let config = Config::from_vars("APP", [("APP_WORKERS", " 4\n")]).unwrap();
+    assert_eq!(config.workers, NonZeroU64::new(4).unwrap());
+}
