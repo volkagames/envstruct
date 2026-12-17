@@ -1,5 +1,5 @@
 //! Secret variables: `#[env(secret)]` hides a value everywhere the library shows it,
-//! the usage table and the issues of `safe_parse` included. Run it with variables of
+//! the usage table and the issues of a `Report` included. Run it with variables of
 //! your own, e.g.
 //! `APP_DB_DSN=postgres://db APP_DB_PIN=hunter2 cargo run -p envstruct --example secrets`.
 
@@ -29,13 +29,10 @@ pub struct Config {
 
 fn main() {
     // The usage table: the user sees which variables exist, never a secret value.
-    match Config::usage_with_prefix("APP") {
-        Ok(usage) => println!("{usage}"),
-        Err(err) => eprintln!("cannot build the usage table: {err}"),
-    }
+    println!("{}", Config::usage("APP"));
 
-    let (config, issues) = Config::safe_parse(&EnvVars::process(), "APP");
-    for issue in &issues {
+    let (config, report) = Config::parse("APP", &EnvVars::process());
+    for issue in &report {
         // for a secret variable `value()` is `Some("<secret>")` and the text quotes nothing
         let value = issue.value();
         eprintln!(

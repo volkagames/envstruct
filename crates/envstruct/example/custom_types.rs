@@ -60,17 +60,15 @@ pub struct Config {
 }
 
 fn main() {
-    match Config::usage_with_prefix("APP") {
-        Ok(usage) => println!("{usage}"),
-        Err(err) => eprintln!("{err}"),
-    }
-    match Config::with_prefix("APP") {
+    println!("{}", Config::usage("APP"));
+    match Config::from_env("APP") {
         Ok(config) => {
             println!("{config:#?}");
             println!("load: {}%", config.load.0);
         }
-        Err(err) => {
-            eprintln!("{err}");
+        Err(report) => {
+            // one line per issue: every variable that is wrong, not only the first
+            eprintln!("{report}");
             std::process::exit(1);
         }
     }
