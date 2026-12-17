@@ -15,9 +15,9 @@
 //!   error;
 //! - `#[env(refine = path)]` on a struct: a check across its fields, run once each of its own
 //!   fields parsed, that reports through a [`RefineCtx`]. A section below that is off may hold
-//!   stand-ins, so a check that reads one looks at its switch. An error the check records about a
-//!   variable of a section switched off becomes a warning, unless, under `safe_parse`, another
-//!   field reads that variable too.
+//!   stand-ins, so a check that reads one looks at its switch. An error a `refine` records about a
+//!   variable, or a prefix, that only sections switched off read becomes a warning; a variable a
+//!   field still on reads stays an error (under `safe_parse`, which lists the fields).
 
 use crate::*;
 
@@ -393,18 +393,23 @@ impl<T: Gate> Gate for Option<T> {
 
 /// Where a parse records its issues.
 ///
+/// A sink serves one parse: it remembers the sections it switched off, so a second parse recorded
+/// into the same sink would have `refine` errors about those variables softened. Use a new sink
+/// for each parse.
+///
 /// A section switched off is softened by scope: what was recorded while it was parsed is switched
 /// off once it is done. Its variables are then remembered, so an error a `refine` of an enclosing
-/// struct records about one of them is softened too, unless another field reads that variable as
-/// well.
+/// struct records about one of them is softened too, unless a field still on reads that variable;
+/// only `safe_parse` lists the fields, so a sink a parse is called with directly cannot tell.
 #[derive(Debug, Default)]
 pub struct IssueSink {
     issues: Issues,
     /// The variables of the sections switched off so far, for a `refine` of an enclosing struct.
     inactive: Vec<Inactive>,
     /// The variables every field reads, a map's `PREFIX_*` included, listed by `safe_parse`: an
-    /// error a `refine` records about a variable two of them read is never softened, since a field
-    /// still on may read it.
+    /// error a `refine` records about a variable is softened only when every name listed that
+    /// covers it belongs to a section switched off, so a variable a field still on reads stays an
+    /// error.
     listed: Vec<String>,
     /// How many `#[env(secret)]` fields enclose the one being parsed: while any does, an error
     /// recorded hides its value.
@@ -423,6 +428,19 @@ struct Inactive {
 #[derive(Debug, Clone, Copy)]
 pub struct SinkMark {
     issues: usize,
+    inactive: usize,
+}
+
+/// Whether the field name `name` reads `var`, or lies under `var` taken as a prefix: a map's or a
+/// nested struct's prefix, as `RefineCtx::var` gives it, covers every name below it. The empty
+/// prefix, a flattened section at the root, covers every name.
+fn covers(name: &str, var: &str) -> bool {
+    if reads(name, var) || var.is_empty() {
+        return true;
+    }
+    let prefix = format!("{var}_");
+    let name = name.strip_suffix('*').unwrap_or(name);
+    name.starts_with(&prefix)
 }
 
 /// Whether `issue` is a default that does not parse: a fault of the program, never softened.
@@ -469,18 +487,18 @@ impl IssueSink {
         }
     }
 
-    /// Records `issue` for a `refine`: an error about a variable of a section switched off is
-    /// recorded as [`Softened`], except a default that does not parse and a variable another field
-    /// reads as well.
+    /// Records `issue` for a `refine`: an error about a variable, or a prefix, that only sections
+    /// switched off read is recorded as [`Softened`], except a default that does not parse. A
+    /// variable a field still on reads stays an error.
     fn push_refined(&mut self, issue: Box<dyn Issue>) {
         let issue = self.hidden(issue);
         let softens = issue.severity() == Severity::Error
             && !is_invalid_default(&*issue)
-            && self.readers(issue.var()) < 2;
+            && self.only_inactive_cover(issue.var());
         let gate = self
             .inactive
             .iter()
-            .find(|inactive| softens && reads(&inactive.name, issue.var()))
+            .find(|inactive| softens && covers(&inactive.name, issue.var()))
             .map(|inactive| inactive.gate.clone());
         match gate {
             Some(gate) => self.issues.push(Box::new(Softened { inner: issue, gate })),
@@ -488,9 +506,31 @@ impl IssueSink {
         }
     }
 
-    /// How many of the variables `safe_parse` listed read `var`.
-    fn readers(&self, var: &str) -> usize {
-        self.listed.iter().filter(|name| reads(name, var)).count()
+    /// Whether every field `safe_parse` listed that covers `var` is switched off: no field still on
+    /// reads it. A name listed several times must be inactive as many times.
+    fn only_inactive_cover(&self, var: &str) -> bool {
+        let mut checked: Vec<&str> = Vec::new();
+        for name in &self.listed {
+            let name = name.as_str();
+            if !covers(name, var) || checked.contains(&name) {
+                continue;
+            }
+            checked.push(name);
+            let listed = self
+                .listed
+                .iter()
+                .filter(|other| other.as_str() == name)
+                .count();
+            let off = self
+                .inactive
+                .iter()
+                .filter(|other| other.name == name)
+                .count();
+            if listed > off {
+                return false;
+            }
+        }
+        true
     }
 
     /// Starts the parse of a `#[env(secret)]` field. Called by the derive.
@@ -510,6 +550,7 @@ impl IssueSink {
     pub fn mark(&self) -> SinkMark {
         SinkMark {
             issues: self.issues.len(),
+            inactive: self.inactive.len(),
         }
     }
 
@@ -591,6 +632,10 @@ impl IssueSink {
                 name: entry.name,
                 gate: gate.to_owned(),
             });
+        // The section's entries include every entry of the sections below it, so the names those
+        // sections remembered are replaced, never counted twice.
+        self.inactive
+            .truncate(mark.inactive.min(self.inactive.len()));
         self.inactive.extend(inactive);
     }
 
@@ -655,8 +700,9 @@ impl<'a> RefineCtx<'a> {
         (self.env_var)(self.prefix, field)
     }
 
-    /// Records `issue`; an error about a variable of a section switched off is softened, except a
-    /// default that does not parse and, under `safe_parse`, a variable another field reads as well.
+    /// Records `issue`; an error about a variable, or a prefix, that only sections switched off
+    /// read is softened, except a default that does not parse. A variable a field still on reads
+    /// stays an error (under `safe_parse`, which lists the fields).
     pub fn push(&mut self, issue: impl Issue) {
         self.sink.push_refined(Box::new(issue));
     }
@@ -668,7 +714,7 @@ pub trait EnvStructIssues: EnvParseNested {
     ///
     /// Returns the value only when no issue is an error, with every issue found, warnings included.
     /// The fields' variables are listed first, so that an error a `refine` records about a variable
-    /// two fields read is not softened; a failure to list them is an error.
+    /// a field still on reads is not softened; a failure to list them is an error.
     fn safe_parse(vars: &EnvVars, prefix: impl AsRef<str>) -> (Option<Self>, Issues)
     where
         Self: Sized,

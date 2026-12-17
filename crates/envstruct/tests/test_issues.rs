@@ -921,3 +921,191 @@ fn a_map_on_that_reads_a_variable_of_a_section_off_keeps_its_error() {
         ]
     );
 }
+
+fn refine_tags(env: &TagsRoot, ctx: &mut RefineCtx<'_>) {
+    if env.s.tags_max > env.cap {
+        let var = ctx.var("s.tags_max").unwrap();
+        ctx.push(BasicIssue::new(var, BasicCode::Invalid, Severity::Error));
+    }
+}
+
+#[derive(EnvStruct, Debug, Default)]
+struct Tags {
+    #[env(gate)]
+    enabled: bool,
+    tags: EnvMap<String, String>,
+    #[env(default = 5)]
+    tags_max: u16,
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = refine_tags)]
+struct TagsRoot {
+    s: Tags,
+    #[env(default = 1)]
+    cap: u16,
+}
+
+#[test]
+fn a_refine_error_about_a_variable_only_sections_off_read_is_a_warning() {
+    // catches: counting the readers of a variable without telling switched-off fields from fields
+    // on: `APP_S_TAGS_MAX` is read by the map and the field of one section off, both switched off,
+    // and the error stayed one
+    let vars = EnvVars::from([("APP_S_ENABLED", "false")]);
+    let (value, issues) = TagsRoot::safe_parse(&vars, "APP");
+    assert!(value.is_some(), "{issues:?}");
+    assert_eq!(
+        summary(&issues),
+        vec![issue("APP_S_TAGS_MAX", "invalid", Severity::Warning)]
+    );
+}
+
+fn refine_prefix(_: &Prefixed, ctx: &mut RefineCtx<'_>) {
+    let map = ctx.var("s.labels").unwrap();
+    ctx.push(BasicIssue::new(map, BasicCode::Invalid, Severity::Error));
+    let nested = ctx.var("s.nested").unwrap();
+    ctx.push(BasicIssue::new(nested, BasicCode::Invalid, Severity::Error));
+}
+
+#[derive(EnvStruct, Debug, Default)]
+struct Host {
+    #[env(default = "h")]
+    host: String,
+}
+
+#[derive(EnvStruct, Debug, Default)]
+struct Switched {
+    #[env(gate)]
+    enabled: bool,
+    labels: EnvMap<String, String>,
+    nested: Host,
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = refine_prefix)]
+struct Prefixed {
+    s: Switched,
+}
+
+#[test]
+fn a_refine_error_naming_a_map_or_a_struct_of_a_section_off_is_a_warning() {
+    // catches: matching the remembered names with `reads` only: no remembered name reads the map's
+    // or the nested struct's prefix `RefineCtx::var` gives, so both errors stayed errors
+    let vars = EnvVars::from([("APP_S_ENABLED", "false")]);
+    let (value, issues) = Prefixed::safe_parse(&vars, "APP");
+    assert!(value.is_some(), "{issues:?}");
+    assert_eq!(
+        summary(&issues),
+        vec![
+            issue("APP_S_LABELS", "invalid", Severity::Warning),
+            issue("APP_S_NESTED", "invalid", Severity::Warning),
+        ]
+    );
+}
+
+fn refine_prefix_on(_: &PrefixOn, ctx: &mut RefineCtx<'_>) {
+    let var = ctx.var("s.labels").unwrap();
+    ctx.push(BasicIssue::new(var, BasicCode::Invalid, Severity::Error));
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = refine_prefix_on)]
+struct PrefixOn {
+    s: Switched,
+    #[env(name = "s_labels_limit", default = 3)]
+    limit: u16,
+}
+
+#[test]
+fn a_prefix_a_field_on_reads_under_stays_an_error() {
+    // catches: softening a prefix because the map under it is switched off, while a field still on
+    // reads a name under that prefix: `APP_S_LABELS_LIMIT` is read by `limit`, which is on
+    let vars = EnvVars::from([("APP_S_ENABLED", "false")]);
+    let (value, issues) = PrefixOn::safe_parse(&vars, "APP");
+    assert!(value.is_none());
+    assert_eq!(
+        summary(&issues),
+        vec![issue("APP_S_LABELS", "invalid", Severity::Error)]
+    );
+}
+
+fn refine_nest(_: &Nest, ctx: &mut RefineCtx<'_>) {
+    ctx.push(BasicIssue::new(
+        "APP_O_INNER_PORT",
+        BasicCode::Invalid,
+        Severity::Error,
+    ));
+}
+
+#[derive(EnvStruct, Debug, Default)]
+struct NestInner {
+    #[env(gate)]
+    on: bool,
+    #[env(default = 1)]
+    port: u16,
+}
+
+#[derive(EnvStruct, Debug, Default)]
+struct NestOuter {
+    #[env(gate)]
+    on: bool,
+    inner: NestInner,
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = refine_nest)]
+struct Nest {
+    o: NestOuter,
+    #[env(name = "o_inner_port", default = 2)]
+    port_again: u16,
+}
+
+#[test]
+fn a_section_off_inside_a_section_off_is_remembered_once() {
+    // catches: dropping the truncate in `switch_off`: the outer section also holds the inner
+    // section's entry, so the name was remembered twice and outweighed the field still on reading
+    // it, softening an error that stays one
+    let vars = EnvVars::from([("APP_O_ON", "false"), ("APP_O_INNER_ON", "false")]);
+    let (value, issues) = Nest::safe_parse(&vars, "APP");
+    assert!(value.is_none());
+    assert_eq!(
+        summary(&issues),
+        vec![issue("APP_O_INNER_PORT", "invalid", Severity::Error)]
+    );
+}
+
+#[derive(EnvStruct, Debug, Default)]
+struct RootSection {
+    #[env(gate)]
+    sec_on: bool,
+    #[env(flatten)]
+    rest: EnvMap<String, String>,
+}
+
+fn refine_root(_: &RootPrefix, ctx: &mut RefineCtx<'_>) {
+    // the flattened section at the root reads under the empty prefix
+    let var = ctx.var("sec").unwrap();
+    ctx.push(BasicIssue::new(var, BasicCode::Invalid, Severity::Error));
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = refine_root)]
+struct RootPrefix {
+    #[env(flatten)]
+    sec: RootSection,
+    #[env(default = 1)]
+    port: u16,
+}
+
+#[test]
+fn an_error_about_the_root_prefix_a_field_on_reads_under_stays_an_error() {
+    // catches: an empty prefix covering no name but the root map's `*`: the map is off, so the
+    // error was softened although `PORT` and the gate `SEC_ON`, both on, read under it
+    let vars = EnvVars::from([("SEC_ON", "false"), ("PORT", "7")]);
+    let (value, issues) = RootPrefix::safe_parse(&vars, "");
+    assert!(value.is_none(), "{issues:?}");
+    assert_eq!(
+        summary(&issues),
+        vec![issue("", "invalid", Severity::Error)]
+    );
+}

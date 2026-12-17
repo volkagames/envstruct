@@ -118,7 +118,8 @@ pub trait EnvParseNested {
     }
 
     /// Parses the variables of `vars` like `parse_from_env_vars`, recording every failure in `sink`
-    /// and going on instead of stopping at the first.
+    /// and going on instead of stopping at the first. The `sink` serves this one parse (see
+    /// [`IssueSink`]).
     ///
     /// The derive implements this method field by field. The default implementation is for types
     /// implemented by hand: it records the one failure `parse_from_env_vars` returns.
