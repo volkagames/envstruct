@@ -34,6 +34,56 @@ impl<K, V> std::ops::DerefMut for EnvMap<K, V> {
     }
 }
 
+impl<K, V> EnvMap<K, V>
+where
+    K: FromStr + std::hash::Hash + std::cmp::Eq,
+    V: EnvParsePrimitive,
+{
+    /// Every entry of the map read under `var_name`, parsed, in the order of the variables'
+    /// names, so that the first failure and the order of the issues do not hang on the order of
+    /// the environment.
+    fn read_entries(
+        vars: &EnvVars,
+        var_name: &str,
+        default: Option<&str>,
+    ) -> Vec<Result<(K, V), EnvStructError>> {
+        // keys start after a `_` separator, so `TEST_MAPPING` is not a key of `TEST_MAP`;
+        // a map at the root (empty prefix) takes every variable
+        let prefix = if var_name.is_empty() {
+            String::new()
+        } else {
+            format!("{var_name}_")
+        };
+        // `vars()` panics on any non-UTF-8 name in the process, even one outside the prefix
+        let mut names: Vec<_> = vars
+            .vars_os()
+            .filter_map(|(k, _)| match k.into_string() {
+                Ok(k) => {
+                    let key = k.strip_prefix(&prefix)?.trim_start_matches('_').to_string();
+                    Some((k.clone(), Ok((k, key))))
+                }
+                Err(k) => k
+                    .as_encoded_bytes()
+                    .starts_with(prefix.as_bytes())
+                    .then(|| {
+                        let name = k.to_string_lossy().into_owned();
+                        (name.clone(), Err(EnvStructError::InvalidKeyFormat(name)))
+                    }),
+            })
+            .collect();
+        names.sort_by(|(a, _), (b, _)| a.cmp(b));
+        names
+            .into_iter()
+            .map(|(_, entry)| {
+                let (k, key) = entry?;
+                let key =
+                    K::from_str(&key).map_err(|_| EnvStructError::InvalidKeyFormat(k.clone()))?;
+                Ok((key, V::parse_from_env_vars(vars, k, default)?))
+            })
+            .collect()
+    }
+}
+
 impl<K, V> EnvParseNested for EnvMap<K, V>
 where
     K: FromStr + std::hash::Hash + std::cmp::Eq,
@@ -78,41 +128,35 @@ where
     where
         Self: Sized,
     {
-        let var_name = var_name.as_ref();
-        // keys start after a `_` separator, so `TEST_MAPPING` is not a key of `TEST_MAP`;
-        // a map at the root (empty prefix) takes every variable
-        let prefix = if var_name.is_empty() {
-            String::new()
-        } else {
-            format!("{var_name}_")
-        };
-        // `vars()` panics on any non-UTF-8 name in the process, even one outside the prefix
-        let map = vars
-            .vars_os()
-            .filter_map(|(k, _)| match k.into_string() {
-                Ok(k) => {
-                    let key = k.strip_prefix(&prefix)?.trim_start_matches('_').to_string();
-                    Some(Ok((k, key)))
+        Self::read_entries(vars, var_name.as_ref(), default)
+            .into_iter()
+            .collect::<Result<HashMap<_, _>, _>>()
+            .map(Self)
+    }
+
+    /// Parses every entry, recording each that fails: a map with three bad entries shows all
+    /// three, not only the first.
+    fn collect_from_env_vars(
+        vars: &EnvVars,
+        var_name: impl AsRef<str>,
+        default: Option<&str>,
+        sink: &mut IssueSink,
+    ) -> Option<Self>
+    where
+        Self: Sized,
+    {
+        let mut map = HashMap::new();
+        let mut failed = false;
+        for entry in Self::read_entries(vars, var_name.as_ref(), default) {
+            let entry = collected(entry, sink);
+            match entry {
+                Some((key, value)) => {
+                    map.insert(key, value);
                 }
-                Err(k) => k
-                    .as_encoded_bytes()
-                    .starts_with(prefix.as_bytes())
-                    .then(|| {
-                        Err(EnvStructError::InvalidKeyFormat(
-                            k.to_string_lossy().into_owned(),
-                        ))
-                    }),
-            })
-            .map(|entry| {
-                let (k, key) = entry?;
-                Ok((
-                    K::from_str(&key)
-                        .map_err(|_| EnvStructError::InvalidKeyFormat(k.to_string()))?,
-                    V::parse_from_env_vars(vars, k, default)?,
-                ))
-            })
-            .collect::<Result<HashMap<_, _>, _>>()?;
-        Ok(Self(map))
+                None => failed = true,
+            }
+        }
+        (!failed).then_some(Self(map))
     }
 
     /// Gets the environment entries for the `EnvMap`.

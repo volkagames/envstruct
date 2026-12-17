@@ -866,3 +866,58 @@ fn a_refine_error_about_a_variable_a_map_off_reads_too_stays_an_error() {
         vec![issue("APP_LABELS_LIMIT", "invalid", Severity::Error)]
     );
 }
+
+#[derive(EnvStruct, Debug)]
+struct Ports {
+    ports: EnvMap<String, u16>,
+}
+
+#[test]
+fn a_map_reports_every_entry_that_does_not_parse_in_name_order() {
+    // catches a map parsed by the default `collect_from_env_vars`: it stops at the first bad
+    // entry, and which one comes first hangs on the order of the environment
+    let vars = EnvVars::from([
+        ("APP_PORTS_B", "y"),
+        ("APP_PORTS_OK", "21"),
+        ("APP_PORTS_A", "x"),
+    ]);
+    let (value, issues) = Ports::safe_parse(&vars, "APP");
+    assert!(value.is_none());
+    assert_eq!(
+        summary(&issues),
+        vec![
+            issue("APP_PORTS_A", "invalid", Severity::Error),
+            issue("APP_PORTS_B", "invalid", Severity::Error),
+        ]
+    );
+}
+
+#[derive(EnvStruct, Debug)]
+struct S3 {
+    #[env(gate)]
+    enabled: bool,
+    port: u16,
+}
+
+#[derive(EnvStruct, Debug)]
+struct Flagged {
+    s3: S3,
+    #[env(flatten)]
+    flags: EnvMap<String, bool>,
+}
+
+#[test]
+fn a_map_on_that_reads_a_variable_of_a_section_off_keeps_its_error() {
+    // catches softening by variable name: the map's error about `APP_S3_PORT` would become a
+    // warning, and the parse would return no value and no error
+    let vars = EnvVars::from([("APP_S3_ENABLED", "false"), ("APP_S3_PORT", "x")]);
+    let (value, issues) = Flagged::safe_parse(&vars, "APP");
+    assert!(value.is_none());
+    assert_eq!(
+        summary(&issues),
+        vec![
+            issue("APP_S3_PORT", "invalid", Severity::Warning),
+            issue("APP_S3_PORT", "invalid", Severity::Error),
+        ]
+    );
+}
