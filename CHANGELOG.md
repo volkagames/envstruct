@@ -29,6 +29,8 @@
 - A value that is not valid unicode is an error even when the field has a default; it took the default
   before, without a word. `EnvStructError::InvalidVarFormat`, which holds the variable's name, now reads
   "Environment variable `NAME` is not valid unicode" instead of calling the name a value.
+- `HashSet` splits its items on `,`, as `Vec` does, instead of `;`: a set read from `a;b` is now one
+  item. Maps still split entries on `;`.
 
 ### Added
 
@@ -60,6 +62,10 @@ still stop at the first failure and run no `refine` and no `gate`.
 - `Severity` and `BasicCode` are `#[non_exhaustive]`, so new kinds of issue are no break.
 - `EnvJson` implements `Debug`, `Clone`, `Default`, `PartialEq` and `Eq` when its value does, so a
   struct holding one derives them; `Default` lets it stand in a section a `gate` switches off.
+- `std::time::Duration` takes units (`30s`, `1h30m`, `250ms`); a bare number is still seconds.
+- `bool` takes `1/0`, `yes/no` and `on/off`, in any case.
+- `isize`, `BTreeSet`, `VecDeque`, `OsString` and the `std::net` addresses parse;
+  `EnvJson::into_inner`.
 
 `#[env(secret)]` marks a field whose variables hold secrets, in both parses. Their values are shown
 nowhere the library shows a value: not in errors, not in issues, not in the usage table. What the

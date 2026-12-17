@@ -173,14 +173,15 @@ Inside a marked field every issue keeps only its variable, code and severity, an
 
 - Dates and Times: Parse `chrono::DateTime` and `chrono::NaiveDateTime` types.
 - jiff (the `jiff` feature, off by default): Parse `jiff::Timestamp`, `jiff::ZonedDateTime`, `jiff::civil::{DateTime, Date, Time}`, `jiff::Span` and `jiff::SignedDuration`. chrono and humantime are no longer maintained; jiff is.
-- Durations: Parse durations like "1h", "30m", or "15s".
+- Durations: `std::time::Duration` takes a number of seconds (`90`) or a number with a unit (`30s`, `1h30m`, `250ms`); `envstruct::Duration` takes humantime's format.
 - URLs: Parse `url::Url` to handle and validate URLs.
 - Regex Patterns: Parse `regex::Regex` for dynamic regular expressions.
 - File Paths: Parse `std::path::PathBuf` for file and directory paths.
+- Network: Parse `std::net` addresses: `IpAddr`, `Ipv4Addr`, `Ipv6Addr`, `SocketAddr`, `SocketAddrV4` and `SocketAddrV6`.
 - Byte Sizes: Parse sizes like "10KB", "5MB", or "1GB" into bytes.
 - JSON Values: Parse `serde_json::Value` for arbitrary JSON data.
-- Collections: Parse `HashMap`, `BTreeMap` (`"key=value;key2=value2"`) and `HashSet` from environment variables. A key given twice is an error.
-- Vectors: Parse lists of items separated by commas.
+- Booleans: `bool` takes `true`/`false`, `1`/`0`, `yes`/`no` and `on`/`off`, in any case.
+- Collections: Maps (`HashMap`, `BTreeMap`, `"key=value;key2=value2"`) split their entries on `;`; a key given twice is an error. Lists (`Vec`, `VecDeque`) and sets (`HashSet`, `BTreeSet`) split their items on `,`.
 - EnvMap: Parse variables with a common prefix into a `HashMap`. Two variables that give the same key, such as `APP_PORTS_1` and `APP_PORTS_01` for a number key, are an error (`duplicate_key`): one of the values would be lost.
 
 ## Macro Attributes

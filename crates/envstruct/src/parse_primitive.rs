@@ -1,6 +1,6 @@
 use crate::*;
 use pastey::paste;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 /// A trait for parsing environment variables into primitive types.
 ///
@@ -56,7 +56,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 /// let config = Config::from_vars([
 ///     ("PORTS", "80,443"),
 ///     ("LIMITS", "a=1;b=2"),
-///     ("TAGS", "x;y"), // lists split on `,`, maps and sets on `;`
+///     ("TAGS", "x,y"), // lists and sets split on `,`, maps on `;`
 ///     ("DEBUG", "true"),
 /// ])
 /// .unwrap();
@@ -263,8 +263,28 @@ macro_rules! implement_primitive {
     };
 }
 
-implement_primitive!(bool); // "true" | "false"
+impl EnvParsePrimitive for bool {
+    fn parse(val: &str) -> Result<Self, BoxError> {
+        // k8s and compose pass `1` and `TRUE`, so the words, the digits and any case are accepted
+        const TRUE_WORDS: [&str; 4] = ["true", "1", "yes", "on"];
+        const FALSE_WORDS: [&str; 4] = ["false", "0", "no", "off"];
+        let word = val.trim();
+        for accepted in TRUE_WORDS {
+            if word.eq_ignore_ascii_case(accepted) {
+                return Ok(true);
+            }
+        }
+        for accepted in FALSE_WORDS {
+            if word.eq_ignore_ascii_case(accepted) {
+                return Ok(false);
+            }
+        }
+        Err(format!("`{val}` is not a boolean: expected true/false, 1/0, yes/no or on/off").into())
+    }
+}
+
 implement_primitive!(usize);
+implement_primitive!(isize);
 implement_primitive!(char);
 implement_primitive!(u8);
 implement_primitive!(u16);
@@ -282,6 +302,13 @@ implement_primitive!(f32);
 implement_primitive!(f64);
 
 implement_primitive!(std::path::PathBuf);
+
+implement_primitive!(std::net::IpAddr);
+implement_primitive!(std::net::Ipv4Addr);
+implement_primitive!(std::net::Ipv6Addr);
+implement_primitive!(std::net::SocketAddr);
+implement_primitive!(std::net::SocketAddrV4);
+implement_primitive!(std::net::SocketAddrV6);
 
 #[cfg(feature = "serde_json")]
 implement_primitive!(serde_json::Value);
@@ -412,12 +439,100 @@ impl EnvParsePrimitive for jiff::SignedDuration {
     }
 }
 
+/// The units of a duration and the seconds each holds. Gregorian averages, so that
+/// one string means the same here as in `humantime`. Longest names first: a scanner
+/// must not read the `m` of `ms` as minutes.
+const DURATION_UNITS: [(&str, f64); 8] = [
+    ("µs", 1e-6),
+    ("ns", 1e-9),
+    ("us", 1e-6),
+    ("ms", 1e-3),
+    ("s", 1.0),
+    ("m", 60.0),
+    ("h", 3_600.0),
+    ("d", 86_400.0),
+];
+
+fn duration_error(val: &str) -> BoxError {
+    format!(
+        "`{val}` is not a duration: expected seconds (`90`) or a number with a unit (`30s`, `1h30m`, `250ms`)"
+    )
+    .into()
+}
+
+/// The value of a leading number — ASCII digits with an optional `.digits` —
+/// and the text after it. A `.` with no digit behind it is not part of the number.
+fn duration_number(val: &str) -> Option<(f64, &str)> {
+    let digits_end = val.find(|c: char| !c.is_ascii_digit()).unwrap_or(val.len());
+    if digits_end == 0 {
+        return None;
+    }
+    let (digits, tail) = val.split_at(digits_end);
+    if let Some(fraction) = tail.strip_prefix('.') {
+        let fraction_end = fraction
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(fraction.len());
+        if fraction_end == 0 {
+            return None;
+        }
+        let text = &val[..digits_end + 1 + fraction_end];
+        let number = text.parse::<f64>().ok()?;
+        return Some((number, &val[text.len()..]));
+    }
+    let number = digits.parse::<f64>().ok()?;
+    Some((number, tail))
+}
+
+/// The seconds of a leading unit and the text after it.
+fn duration_unit(val: &str) -> Option<(f64, &str)> {
+    for (name, secs) in DURATION_UNITS {
+        let Some(tail) = val.strip_prefix(name) else {
+            continue;
+        };
+        return Some((secs, tail));
+    }
+    None
+}
+
+/// Seconds (`90`) or one or more `<number><unit>` groups (`30s`, `1h30m`, `250ms`),
+/// whitespace allowed between the groups and between a number and its unit.
+fn parse_duration(val: &str) -> Result<std::time::Duration, BoxError> {
+    let mut total = std::time::Duration::ZERO;
+    let mut groups = 0;
+    let mut rest = val.trim();
+
+    while !rest.is_empty() {
+        let Some((number, tail)) = duration_number(rest) else {
+            return Err(duration_error(val));
+        };
+        let tail = tail.trim_start();
+        if groups == 0 && tail.is_empty() {
+            // a bare number is seconds; `try_from_secs_f64` refuses what would panic it
+            return std::time::Duration::try_from_secs_f64(number).map_err(|_| duration_error(val));
+        }
+        let Some((unit_secs, tail)) = duration_unit(tail) else {
+            return Err(duration_error(val));
+        };
+        // a non-finite product is out of range, so this refuses it too
+        let group = std::time::Duration::try_from_secs_f64(number * unit_secs)
+            .map_err(|_| duration_error(val))?;
+        let Some(sum) = total.checked_add(group) else {
+            return Err(duration_error(val));
+        };
+        total = sum;
+        groups += 1;
+        rest = tail.trim_start();
+    }
+
+    if groups == 0 {
+        return Err(duration_error(val));
+    }
+    Ok(total)
+}
+
 impl EnvParsePrimitive for std::time::Duration {
     fn parse(val: &str) -> Result<Self, BoxError> {
-        // `from_secs_f64` panics on negative, non-finite or overflowing values
-        Ok(std::time::Duration::try_from_secs_f64(
-            val.trim().parse::<f64>()?,
-        )?)
+        parse_duration(val)
     }
 }
 
@@ -427,13 +542,34 @@ impl EnvParsePrimitive for String {
     }
 }
 
+impl EnvParsePrimitive for std::ffi::OsString {
+    fn parse(val: &str) -> Result<Self, BoxError> {
+        let text = <String as EnvParsePrimitive>::parse(val)?;
+        Ok(text.into())
+    }
+}
+
+/// The items of a comma-separated list, empty ones dropped.
+fn items_of(val: &str) -> impl Iterator<Item = &str> {
+    val.split(',').map(|s| s.trim()).filter(|s| !s.is_empty())
+}
+
 impl<V: EnvParsePrimitive> EnvParsePrimitive for Vec<V> {
     fn parse(val: &str) -> Result<Self, BoxError> {
-        val.split(',')
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
+        items_of(val)
             .map(|s| V::parse(s))
             .collect::<Result<Vec<_>, _>>()
+    }
+}
+
+impl<V> EnvParsePrimitive for VecDeque<V>
+where
+    V: EnvParsePrimitive,
+{
+    fn parse(val: &str) -> Result<Self, BoxError> {
+        items_of(val)
+            .map(|s| V::parse(s))
+            .collect::<Result<Self, _>>()
     }
 }
 
@@ -502,13 +638,20 @@ where
     V: EnvParsePrimitive + std::hash::Hash + std::cmp::Eq,
 {
     fn parse(val: &str) -> Result<Self, BoxError> {
-        let v = val
-            .split(';')
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .map(|value| V::parse(value))
-            .collect::<Result<HashSet<_>, _>>()?;
-        Ok(v)
+        items_of(val)
+            .map(|s| V::parse(s))
+            .collect::<Result<Self, _>>()
+    }
+}
+
+impl<V> EnvParsePrimitive for BTreeSet<V>
+where
+    V: EnvParsePrimitive + std::cmp::Ord,
+{
+    fn parse(val: &str) -> Result<Self, BoxError> {
+        items_of(val)
+            .map(|s| V::parse(s))
+            .collect::<Result<Self, _>>()
     }
 }
 
