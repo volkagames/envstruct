@@ -550,72 +550,84 @@ impl EnvParsePrimitive for std::ffi::OsString {
     }
 }
 
-/// The items of a comma-separated list, empty ones dropped.
-fn items_of(val: &str) -> impl Iterator<Item = &str> {
-    val.split(',').map(|s| s.trim()).filter(|s| !s.is_empty())
+/// A collection read from one variable whose items, or entries, are split on a separator.
+#[doc(hidden)]
+pub trait EnvParseSeparated: Sized {
+    fn parse_separated(val: &str, sep: &str) -> Result<Self, BoxError>;
 }
 
-impl<V: EnvParsePrimitive> EnvParsePrimitive for Vec<V> {
-    fn parse(val: &str) -> Result<Self, BoxError> {
-        items_of(val)
-            .map(|s| V::parse(s))
-            .collect::<Result<Vec<_>, _>>()
-    }
+/// The items of a list, or the entries of a list map, split on `sep`, empty ones dropped.
+fn parts_of<'a>(val: &'a str, sep: &'a str) -> impl Iterator<Item = &'a str> {
+    val.split(sep).map(|s| s.trim()).filter(|s| !s.is_empty())
 }
 
-impl<V> EnvParsePrimitive for VecDeque<V>
-where
-    V: EnvParsePrimitive,
-{
-    fn parse(val: &str) -> Result<Self, BoxError> {
-        items_of(val)
-            .map(|s| V::parse(s))
-            .collect::<Result<Self, _>>()
-    }
-}
-
-impl<K, V> EnvParsePrimitive for HashMap<K, V>
-where
-    K: EnvParsePrimitive + std::hash::Hash + std::cmp::Eq,
-    V: EnvParsePrimitive,
-{
-    fn parse(val: &str) -> Result<Self, BoxError> {
-        let mut map = HashMap::new();
-        for entry in entries_of(val) {
-            let (key, value) = parse_map_entry(entry)?;
-            let previous = map.insert(key, value);
-            if previous.is_some() {
-                // the error shows the whole value, so the entry is not repeated here
-                return Err(BoxError::from("two entries have the same key"));
+/// Lists and sets split their items on `,`, unless the field names its own `sep`.
+macro_rules! implement_list {
+    ($x:ident, $($bound:tt)*) => {
+        impl<V> EnvParseSeparated for $x<V>
+        where
+            V: EnvParsePrimitive $($bound)*,
+        {
+            fn parse_separated(val: &str, sep: &str) -> Result<Self, BoxError> {
+                parts_of(val, sep)
+                    .map(|s| V::parse(s))
+                    .collect::<Result<Self, _>>()
             }
         }
-        Ok(map)
-    }
-}
 
-impl<K, V> EnvParsePrimitive for BTreeMap<K, V>
-where
-    K: EnvParsePrimitive + std::cmp::Ord,
-    V: EnvParsePrimitive,
-{
-    fn parse(val: &str) -> Result<Self, BoxError> {
-        let mut map = BTreeMap::new();
-        for entry in entries_of(val) {
-            let (key, value) = parse_map_entry(entry)?;
-            let previous = map.insert(key, value);
-            if previous.is_some() {
-                // the error shows the whole value, so the entry is not repeated here
-                return Err(BoxError::from("two entries have the same key"));
+        impl<V> EnvParsePrimitive for $x<V>
+        where
+            V: EnvParsePrimitive $($bound)*,
+        {
+            fn parse(val: &str) -> Result<Self, BoxError> {
+                Self::parse_separated(val, ",")
             }
         }
-        Ok(map)
-    }
+    };
 }
 
-/// The entries of a list map: the text between two `;`, empty ones dropped.
-fn entries_of(val: &str) -> impl Iterator<Item = &str> {
-    val.split(';').map(|s| s.trim()).filter(|s| !s.is_empty())
+implement_list!(Vec,);
+implement_list!(VecDeque,);
+implement_list!(HashSet, + std::hash::Hash + std::cmp::Eq);
+implement_list!(BTreeSet, + std::cmp::Ord);
+
+/// Maps split their entries on `;`, unless the field names its own `sep`; `=` parts a key from its
+/// value either way.
+macro_rules! implement_map {
+    ($x:ident, $($bound:tt)*) => {
+        impl<K, V> EnvParseSeparated for $x<K, V>
+        where
+            K: EnvParsePrimitive $($bound)*,
+            V: EnvParsePrimitive,
+        {
+            fn parse_separated(val: &str, sep: &str) -> Result<Self, BoxError> {
+                let mut map = $x::new();
+                for entry in parts_of(val, sep) {
+                    let (key, value) = parse_map_entry(entry)?;
+                    let previous = map.insert(key, value);
+                    if previous.is_some() {
+                        // the error shows the whole value, so the entry is not repeated here
+                        return Err(BoxError::from("two entries have the same key"));
+                    }
+                }
+                Ok(map)
+            }
+        }
+
+        impl<K, V> EnvParsePrimitive for $x<K, V>
+        where
+            K: EnvParsePrimitive $($bound)*,
+            V: EnvParsePrimitive,
+        {
+            fn parse(val: &str) -> Result<Self, BoxError> {
+                Self::parse_separated(val, ";")
+            }
+        }
+    };
 }
+
+implement_map!(HashMap, + std::hash::Hash + std::cmp::Eq);
+implement_map!(BTreeMap, + std::cmp::Ord);
 
 /// The key and the value of one `k=v` entry of a list map.
 fn parse_map_entry<K, V>(entry: &str) -> Result<(K, V), BoxError>
@@ -632,28 +644,6 @@ where
     let key = K::parse(key)?;
     let value = V::parse(value)?;
     Ok((key, value))
-}
-
-impl<V> EnvParsePrimitive for HashSet<V>
-where
-    V: EnvParsePrimitive + std::hash::Hash + std::cmp::Eq,
-{
-    fn parse(val: &str) -> Result<Self, BoxError> {
-        items_of(val)
-            .map(|s| V::parse(s))
-            .collect::<Result<Self, _>>()
-    }
-}
-
-impl<V> EnvParsePrimitive for BTreeSet<V>
-where
-    V: EnvParsePrimitive + std::cmp::Ord,
-{
-    fn parse(val: &str) -> Result<Self, BoxError> {
-        items_of(val)
-            .map(|s| V::parse(s))
-            .collect::<Result<Self, _>>()
-    }
 }
 
 /// An unset variable is `None`, with nothing recorded; a set one that does not parse is still an

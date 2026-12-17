@@ -1,0 +1,5 @@
+error: `parse_with` and `from_str` both name the field's parser: keep one
+ --> tests/compiletest/parse_with_from_str.rs:9:34
+  |
+9 |     #[env(from_str, parse_with = parse_port)]
+  |                                  ^^^^^^^^^^

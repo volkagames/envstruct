@@ -1,0 +1,5 @@
+error: `default` and `default_value` both give the field's default: keep one
+ --> tests/compiletest/default_default_value.rs:6:41
+  |
+6 |     #[env(default = 80, default_value = 8080)]
+  |                                         ^^^^
