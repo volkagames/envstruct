@@ -2,8 +2,9 @@
 //!
 //! A parse reads every field, records what is wrong with each as an [`Issue`] and goes on, so a
 //! configuration with three mistakes shows all three at once; the [`Report`] holds them in the
-//! order found. An issue shows the value that does not parse, its first [`SHOWN_VALUE_CHARS`]
-//! characters when it is longer, and its source, the parser's own error, may quote it too. The
+//! order found. An issue shows the value that does not parse, its first 64 characters when it is
+//! longer and its control characters escaped, and its source, the parser's own error, may quote it
+//! too: the library's own parsers quote it the same way. The
 //! value of a `#[env(secret)]` variable is shown nowhere: the issue holds [`SECRET_VALUE`] instead,
 //! its source is replaced and its message dropped.
 //!
@@ -29,20 +30,28 @@ use std::{borrow::Cow, fmt, sync::Arc};
 /// The most characters of a value an issue's text shows. A longer value, such as a data URI or a
 /// JSON document, is cut there and marked with `…` and its length, so one issue stays one line a
 /// person reads; [`Issue::value`] keeps the value whole.
-pub const SHOWN_VALUE_CHARS: usize = 64;
+pub(crate) const SHOWN_VALUE_CHARS: usize = 64;
 
-/// A value as an issue's text shows it: whole up to [`SHOWN_VALUE_CHARS`], else cut there.
-struct Shown<'a>(&'a str);
+/// A value as an issue's text, or a parser's own error, shows it: whole up to
+/// [`SHOWN_VALUE_CHARS`], else cut there and marked. A control character is written escaped
+/// (`\n`), so a value cannot break its issue's line or forge another one.
+pub(crate) struct Shown<'a>(pub(crate) &'a str);
 
 impl fmt::Display for Shown<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Some((end, _)) = self.0.char_indices().nth(SHOWN_VALUE_CHARS) else {
-            return f.write_str(self.0);
-        };
-        // `end` is where a character starts, so the slice is always there
-        let head = self.0.get(..end).unwrap_or_default();
+        let mut chars = self.0.chars();
+        for c in chars.by_ref().take(SHOWN_VALUE_CHARS) {
+            if c.is_control() {
+                write!(f, "{}", c.escape_default())?;
+            } else {
+                write!(f, "{c}")?;
+            }
+        }
+        if chars.next().is_none() {
+            return Ok(());
+        }
         let total = self.0.chars().count();
-        write!(f, "{head}… ({total} characters)")
+        write!(f, "… ({total} characters)")
     }
 }
 
@@ -158,8 +167,8 @@ impl fmt::Display for Code {
 /// it, as is the convention for `std::error::Error`; a [`Report`] prints it.
 ///
 /// The texts, `X` standing for the variable and `v` for the value, the one without a value
-/// second; a value longer than [`SHOWN_VALUE_CHARS`] characters shows as its first ones, `…`
-/// and its length:
+/// second; a value longer than 64 characters shows as its first 64, `…` and its length, and a
+/// control character in it shows escaped:
 ///
 /// ```text
 /// Missing         `X` is not set or is empty
@@ -1305,6 +1314,16 @@ mod tests {
             )),
             "{text}"
         );
+    }
+
+    /// A newline in a value shows escaped, so the issue stays one line and a value cannot forge
+    /// a line of a `Report`. Catches the escape dropped.
+    #[test]
+    fn a_control_character_in_a_value_shows_escaped() {
+        let issue = Issue::error("V", Code::Invalid).with_value("1\nerror: forged");
+        let text = issue.to_string();
+        assert_eq!(text, "`V`: value `1\\nerror: forged` does not parse");
+        assert_eq!(issue.value(), Some("1\nerror: forged"));
     }
 
     #[test]

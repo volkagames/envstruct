@@ -267,7 +267,11 @@ impl EnvParsePrimitive for bool {
                 return Ok(false);
             }
         }
-        Err(format!("`{val}` is not a boolean: expected true/false, 1/0, yes/no or on/off").into())
+        Err(format!(
+            "`{}` is not a boolean: expected true/false, 1/0, yes/no or on/off",
+            Shown(val)
+        )
+        .into())
     }
 }
 
@@ -448,7 +452,8 @@ const DURATION_FRACTION_DIGITS: usize = 18;
 
 fn duration_error(val: &str) -> BoxError {
     format!(
-        "`{val}` is not a duration: expected seconds (`90`) or a number with a unit (`30s`, `1h30m`, `250ms`)"
+        "`{}` is not a duration: expected seconds (`90`) or a number with a unit (`30s`, `1h30m`, `250ms`)",
+        Shown(val)
     )
     .into()
 }

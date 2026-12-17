@@ -4,10 +4,12 @@
 
 ### Changed
 
-- An issue's text shows a value of more than 64 characters (`SHOWN_VALUE_CHARS`) as its first
-  64, then `…` and its length (`… (262144 characters)`), so a data URI or a JSON document no
-  longer pastes itself whole into every line that reports it. `Issue::value` still gives the
-  value whole.
+- An issue's text shows a value of more than 64 characters as its first 64, then `…` and its
+  length (`… (262144 characters)`), so a data URI or a JSON document no longer pastes itself whole
+  into every line that reports it; the errors of `bool` and `Duration`, which quote the value, cut
+  it the same way. `Issue::value` still gives the value whole.
+- A control character in a value shows escaped (`\n`) in an issue's text and in those errors, so
+  a value can neither break its issue's line nor forge another line of a `Report`.
 
 ## 3.0.0 (2026-12-16)
 

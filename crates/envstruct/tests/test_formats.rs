@@ -275,6 +275,31 @@ fn refusals_say_what_is_expected() {
     assert!(Flag::from_vars("", [("ON", " yes ")]).unwrap().on);
 }
 
+// catches: the `bool` or `Duration` error quoting a long value whole, which the report prints
+// after the issue's own cut text
+#[test]
+fn the_parsers_errors_cut_a_long_value_too() {
+    let long = "x".repeat(10_000);
+    let Err(report) = Flag::from_vars("", [("ON", long.as_str())]) else {
+        panic!("a long value parsed as a boolean");
+    };
+    let text = report.to_string();
+    assert!(!text.contains(&"x".repeat(65)), "{text}");
+    assert!(
+        text.contains("(10000 characters)` is not a boolean"),
+        "{text}"
+    );
+    let Err(report) = Timeout::from_vars("", [("TIMEOUT", long.as_str())]) else {
+        panic!("a long value parsed as a duration");
+    };
+    let text = report.to_string();
+    assert!(!text.contains(&"x".repeat(65)), "{text}");
+    assert!(
+        text.contains("(10000 characters)` is not a duration"),
+        "{text}"
+    );
+}
+
 #[derive(EnvStruct, Debug)]
 struct Mail {
     #[env(gate)]
