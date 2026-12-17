@@ -19,7 +19,8 @@
 //!   variable, or a prefix, that only sections switched off read becomes a warning; a variable a
 //!   field still on reads stays an error (under `safe_parse`, which lists the fields). The switch
 //!   of a section off counts as off for an error about the section's prefix, but an error about the
-//!   switch's own variable stays an error.
+//!   switch's own variable stays an error, and so does one about the prefix of a section whose
+//!   switch is flattened, since that prefix is the switch's variable.
 
 use crate::*;
 
@@ -534,11 +535,17 @@ impl IssueSink {
 
     /// Records `issue` for a `refine`: an error about a variable, or a prefix, that only sections
     /// switched off read is recorded as [`Softened`], except a default that does not parse. A
-    /// variable a field still on reads stays an error.
+    /// variable a field still on reads stays an error, and so does one about a switch's own
+    /// variable, even where the fields are not listed.
     fn push_refined(&mut self, issue: Box<dyn Issue>) {
         let issue = self.hidden(issue);
+        let about_switch = self
+            .inactive
+            .iter()
+            .any(|inactive| inactive.switch && inactive.name == issue.var());
         let softens = issue.severity() == Severity::Error
             && !is_invalid_default(&*issue)
+            && !about_switch
             && self.only_inactive_cover(issue.var());
         let gate = self
             .inactive

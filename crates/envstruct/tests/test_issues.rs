@@ -1236,3 +1236,17 @@ fn an_error_about_the_prefix_a_flattened_switch_reads_stays_an_error() {
         vec![issue("APP_PINNED", "rejected", Severity::Error)]
     );
 }
+
+#[test]
+fn a_direct_parse_keeps_an_error_about_the_prefix_a_flattened_switch_reads_an_error() {
+    // catches: softening by the section's other fields under the prefix where no fields are
+    // listed: the prefix is the switch's own variable, read and decided
+    let vars = EnvVars::from([("APP_PINNED", "false")]);
+    let mut sink = IssueSink::new();
+    let value = PinnedRoot::collect_from_env_vars(&vars, "APP", None, &mut sink);
+    assert!(value.is_some());
+    assert_eq!(
+        summary(sink.issues()),
+        vec![issue("APP_PINNED", "rejected", Severity::Error)]
+    );
+}

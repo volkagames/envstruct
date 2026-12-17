@@ -50,9 +50,10 @@ still stop at the first failure and run no `refine` and no `gate`.
   off read, or about the prefix of a map or a nested struct whose every name is switched off, becomes a
   warning; one about a variable a field still on reads stays an error. The switch of a section off
   counts as off for an error about the section's prefix, but an error about the switch's own variable
-  stays an error. A value that parsed but that the check refuses has the code `BasicCode::Rejected`.
-  `RefineCtx::var("ftps.port")` gives the variable a field reads, following `name`, `flatten` and
-  nested structs, or `None` for a field the struct does not have.
+  stays an error, and so does one about the prefix of a section whose switch is flattened, since that
+  prefix is the switch's variable. A value that parsed but that the check refuses has the code
+  `BasicCode::Rejected`. `RefineCtx::var("ftps.port")` gives the variable a field reads, following
+  `name`, `flatten` and nested structs, or `None` for a field the struct does not have.
 - A map (`EnvMap`, and an `Option` of one) reports every entry that does not parse, not only the
   first.
 - `unknown_vars` lists the variables under a namespace that no field reads.
