@@ -63,6 +63,9 @@
   `NAME=` was `Some("")` and is now `None`; a required `String` or `Vec` read from `NAME=` was empty and
   is now `missing`, whose issue says "is not set or is empty". A nested `Option<Struct>` whose
   variables are all empty is `None`, and `unknown_vars` does not list a variable left empty.
+- `EnvEntry` is `#[non_exhaustive]` and gains the fields `required` and `description`: a
+  `get_env_entries` of your own builds its entries with `EnvEntry::new` and sets those fields;
+  an `EnvEntry { .. }` literal no longer compiles.
 
 ### Added
 
@@ -130,6 +133,9 @@
   comma.
 - `default` takes a float or a negative number (`default = 1.5`, `default = -3`); a number with a type
   suffix (`8080u16`) means its digits, where the suffix made it fail to parse before.
+- The usage table gains the `REQUIRED` and `DESCRIPTION` columns. REQUIRED is `yes` for every
+  variable the service will not start without: no default, and not inside an `Option` or a map.
+  DESCRIPTION is the field's first `///` paragraph, as one line.
 
 ### Changed
 

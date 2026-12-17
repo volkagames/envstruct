@@ -231,10 +231,9 @@ where
         } else {
             format!("{prefix}_*")
         };
-        vec![EnvEntry {
-            name,
-            typ: std::any::type_name::<Self>().to_string(),
-            default: default.map(|v| v.to_string()),
-        }]
+        // which variables exist is the operator's choice: a map never requires one
+        let mut entry = EnvEntry::new(name, std::any::type_name::<Self>(), default);
+        entry.required = false;
+        vec![entry]
     }
 }

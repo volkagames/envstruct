@@ -455,10 +455,10 @@ fn unknown_vars_and_usage_take_the_prefix_first() {
     assert_eq!(
         Server::usage("APP"),
         concat!(
-            " NAME     | TYPE   | DEFAULT\n",
-            "----------+--------+---------\n",
-            " APP_HOST | String |\n",
-            " APP_PORT | u16    |\n",
+            " NAME     | TYPE   | DEFAULT | REQUIRED | DESCRIPTION\n",
+            "----------+--------+---------+----------+-------------\n",
+            " APP_HOST | String |         | yes      |\n",
+            " APP_PORT | u16    |         | yes      |\n",
         )
     );
 }

@@ -1,8 +1,11 @@
 use crate::*;
 
-const HEADERS: [&str; 3] = ["NAME", "TYPE", "DEFAULT"];
+const HEADERS: [&str; 5] = ["NAME", "TYPE", "DEFAULT", "REQUIRED", "DESCRIPTION"];
 
-/// Represents an environment variable entry with its name, type, and optional default value.
+/// Represents an environment variable entry: its name, type, declared default, whether it is
+/// required, and the description its field's doc comment gives.
+///
+/// The struct is `#[non_exhaustive]`: build one with [`EnvEntry::new`], then set its fields.
 ///
 /// # Examples
 ///
@@ -24,6 +27,8 @@ const HEADERS: [&str; 3] = ["NAME", "TYPE", "DEFAULT"];
 ///     .join("\n");
 /// assert_eq!(template, "APP_PORT=8080\nAPP_HOST=");
 /// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct EnvEntry {
     /// The full name of the variable, or a map's `PREFIX_*` pattern.
     pub name: String,
@@ -31,6 +36,24 @@ pub struct EnvEntry {
     pub typ: String,
     /// The declared default, as written.
     pub default: Option<String>,
+    /// Whether the parse fails while this variable is unset: no default, and not inside an
+    /// `Option` or a map.
+    pub required: bool,
+    /// The field's `///` doc comment, its first paragraph, as one line.
+    pub description: Option<String>,
+}
+
+impl EnvEntry {
+    /// An entry for `name`: required when it has no default; no description.
+    pub fn new(name: impl Into<String>, typ: impl Into<String>, default: Option<&str>) -> Self {
+        Self {
+            name: name.into(),
+            typ: typ.into(),
+            required: default.is_none(),
+            default: default.map(|v| v.to_string()),
+            description: None,
+        }
+    }
 }
 
 /// The entries of a `#[env(secret)]` field: a default is shown as [`SECRET_VALUE`]. Called by the
@@ -46,8 +69,9 @@ pub fn secret_entries(entries: Vec<EnvEntry>) -> Vec<EnvEntry> {
         .collect()
 }
 
-/// The usage table of `entries`: each variable's name, type and declared default, the default
-/// quoted so that an empty one shows. `EnvStruct::usage` renders it.
+/// The usage table of `entries`: each variable's name, type, declared default quoted so that an
+/// empty one shows, whether it is required (`yes`), and its description. `EnvStruct::usage`
+/// renders it.
 pub(crate) fn usage_table(entries: Vec<EnvEntry>) -> String {
     let mut rows = vec![HEADERS.map(String::from)];
     for entry in entries {
@@ -59,6 +83,12 @@ pub(crate) fn usage_table(entries: Vec<EnvEntry>) -> String {
                 .default
                 .map(|v| format!(r#""{v}""#))
                 .unwrap_or_default(),
+            if entry.required {
+                "yes".to_owned()
+            } else {
+                String::new()
+            },
+            entry.description.unwrap_or_default(),
         ]);
     }
     render_table(&rows)
@@ -105,34 +135,43 @@ fn render_table(rows: &[[String; HEADERS.len()]]) -> String {
 
 #[test]
 fn test_render_table() {
-    let row = |cells: [&str; 3]| cells.map(String::from);
+    let row = |cells: [&str; 5]| cells.map(String::from);
 
     // column widths come from the widest cell, header included; the empty
-    // trailing cell leaves the line ending right after the separator
+    // trailing cells leave the line ending right after the last separator
     assert_eq!(
         render_table(&[
             row(HEADERS),
-            row(["TEST_VALUE1", "String", r#""default value""#]),
-            row(["TEST_V2", "BTreeMap<String, i64>", ""]),
+            row([
+                "TEST_VALUE1",
+                "String",
+                r#""default value""#,
+                "yes",
+                "a description"
+            ]),
+            row(["TEST_V2", "BTreeMap<String, i64>", "", "", ""]),
         ]),
         concat!(
-            " NAME        | TYPE                  | DEFAULT\n",
-            "-------------+-----------------------+-----------------\n",
-            " TEST_VALUE1 | String                | \"default value\"\n",
-            " TEST_V2     | BTreeMap<String, i64> |\n",
+            " NAME        | TYPE                  | DEFAULT         | REQUIRED | DESCRIPTION\n",
+            "-------------+-----------------------+-----------------+----------+---------------\n",
+            " TEST_VALUE1 | String                | \"default value\" | yes      | a description\n",
+            " TEST_V2     | BTreeMap<String, i64> |                 |          |\n",
         )
     );
 
     // header-only table still emits the separator sized by the headers
     assert_eq!(
         render_table(&[row(HEADERS)]),
-        " NAME | TYPE | DEFAULT\n------+------+---------\n"
+        " NAME | TYPE | DEFAULT | REQUIRED | DESCRIPTION\n------+------+---------+----------+-------------\n"
     );
 
     // padding counts characters, not bytes, so multi-byte cells stay aligned
     assert_eq!(
-        render_table(&[row(["ключ", "тип", "x"]), row(["a", "b", "y"])]),
-        " ключ | тип | x\n------+-----+---\n a    | b   | y\n"
+        render_table(&[
+            row(["ключ", "тип", "x", "yes", "значение"]),
+            row(["a", "b", "y", "", ""]),
+        ]),
+        " ключ | тип | x | yes | значение\n------+-----+---+-----+----------\n a    | b   | y |     |\n"
     );
 }
 

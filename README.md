@@ -63,6 +63,8 @@ There is one parse, reached three ways:
 
 `use envstruct::EnvStruct;` alone is enough too: it imports the derive and the trait that carries these methods.
 
+The usage table that `Config::usage("MY_APP")` returns is meant for the operator who deploys the service: paste it into the service's README, or print it from a `--help` flag. Its REQUIRED column is `yes` for the variables the service will not start without, and its DESCRIPTION column shows each field's own summary, taken from the field's `///` comment.
+
 ## Testing
 
 Setting process variables with `std::env::set_var` is `unsafe` since Rust 2024 and races between tests. Parse a fixed set of variables instead; nothing outside the set is read:

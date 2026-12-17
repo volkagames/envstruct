@@ -58,6 +58,39 @@ fn source_text(expr: &syn::Expr) -> String {
     text
 }
 
+/// The field's description for the usage table, from its `#[doc = "..."]` attributes (what `///`
+/// produces): the lines up to the first empty one — the first paragraph — each trimmed, joined
+/// by one space. `None` when the field has no comment or the paragraph is empty.
+fn doc_description(attrs: &[syn::Attribute]) -> Option<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for attr in attrs.iter().filter(|attr| attr.path().is_ident("doc")) {
+        let syn::Meta::NameValue(value) = &attr.meta else {
+            continue;
+        };
+        let syn::Expr::Lit(literal) = &value.value else {
+            continue;
+        };
+        let syn::Lit::Str(text) = &literal.lit else {
+            continue;
+        };
+        // a block comment arrives as one attribute holding several lines; an empty `///` line
+        // is an attribute of no text at all, so split on newlines rather than iterate them
+        for line in text.value().split('\n') {
+            let line = line.trim();
+            if line.is_empty() {
+                return make_description(lines);
+            }
+            lines.push(line.to_owned());
+        }
+    }
+    make_description(lines)
+}
+
+/// The joined paragraph, or `None` when no line was collected.
+fn make_description(lines: Vec<String>) -> Option<String> {
+    (!lines.is_empty()).then(|| lines.join(" "))
+}
+
 /// The name of the hidden function that holds field `index`'s `default_value` expression.
 fn default_value_fn(index: usize) -> syn::Ident {
     format_ident!("__envstruct_default_value_{}", index)
@@ -176,10 +209,13 @@ struct EnvStructInputReceiver {
 
 /// Receiver for the fields of the `EnvStruct`.
 #[derive(Debug, FromField)]
-#[darling(attributes(env))]
+#[darling(attributes(env), forward_attrs(doc))]
 struct EnvStructFieldReceiver {
     ident: Option<syn::Ident>,
     ty: syn::Type,
+    /// The field's attributes outside `#[env(...)]`, its `#[doc = "..."]` among them: the first
+    /// paragraph of its `///` comment becomes the entry's description.
+    attrs: Vec<syn::Attribute>,
     name: Option<String>,
     default: Option<DefaultAttr>,
     /// Reads the field through its own `std::str::FromStr`, as if it were written
@@ -273,24 +309,40 @@ impl EnvStructFieldReceiver {
         self.parse_with.is_some() || self.sep.is_some()
     }
 
-    /// The field's entries for the usage table, a secret's default hidden.
+    /// The field's entries for the usage table, with the field's doc comment as the description
+    /// of every entry that has none of its own, a secret's default hidden.
     pub fn entries_expr(&self) -> proc_macro2::TokenStream {
         let var_default = self.shown_default_expr();
         let var_name_expr = self.var_name_expr();
+        // set on each entry the field lists that has no description: a nested struct's own
+        // documented fields keep theirs
+        let description = match doc_description(&self.attrs) {
+            Some(text) => quote!(::core::option::Option::Some(::std::string::String::from(#text))),
+            None => quote!(::core::option::Option::None),
+        };
         let entries = if self.reads_one_var() {
             let ty = &self.ty;
-            quote_spanned! {ty.span() =>
-                ::std::vec![::envstruct::EnvEntry {
-                    name: ::std::borrow::ToOwned::to_owned(::core::convert::AsRef::<str>::as_ref(&#var_name_expr)),
-                    typ: ::std::borrow::ToOwned::to_owned(::std::any::type_name::<#ty>()),
-                    default: ::core::option::Option::<&str>::map(#var_default, ::std::borrow::ToOwned::to_owned),
-                }]
-            }
+            quote_spanned! {ty.span() => {
+                let mut __envstruct_entry = ::envstruct::EnvEntry::new(
+                    ::core::convert::AsRef::<str>::as_ref(&#var_name_expr),
+                    ::std::any::type_name::<#ty>(),
+                    #var_default,
+                );
+                __envstruct_entry.description = #description;
+                ::std::vec![__envstruct_entry]
+            }}
         } else {
             let field_type = self.type_expr();
-            quote_spanned! {self.ty.span() =>
-                #field_type::get_env_entries(#var_name_expr, #var_default)
-            }
+            quote_spanned! {self.ty.span() => {
+                let mut __envstruct_entries =
+                    #field_type::get_env_entries(#var_name_expr, #var_default);
+                for __envstruct_entry in __envstruct_entries.iter_mut() {
+                    if __envstruct_entry.description.is_none() {
+                        __envstruct_entry.description = #description;
+                    }
+                }
+                __envstruct_entries
+            }}
         };
         if self.secret {
             quote_spanned! {self.ty.span() =>
