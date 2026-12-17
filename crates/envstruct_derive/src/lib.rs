@@ -25,6 +25,69 @@ use syn::spanned::Spanned;
 /// Derives reading from environment variables. A struct gets the `EnvStruct` trait (`from_env`,
 /// `from_vars`, `parse`), each field read from its own variables; an enum is read from one
 /// variable through its `FromStr`, as the field of a struct.
+///
+/// # Switches and checks
+///
+/// ## A switch: `#[env(gate)]`
+///
+/// `#[env(gate)]` marks a field as the switch of its struct: a `bool`, or an `Option<bool>`
+/// where unset is on. While the switch is off nothing reads the section, so what is recorded
+/// while the section is parsed is switched off:
+///
+/// | Recorded while the section is parsed | While a switch is off |
+/// |---|---|
+/// | an unset variable | not reported |
+/// | a default that does not parse | stays an error: a fault of the program |
+/// | any other error, its own `refine`'s and the gates' included | a warning, whose `gate()` names the switch |
+///
+/// In the usage table a section a switch turns off reads none of its variables, so REQUIRED is
+/// `yes` for a variable the service will not start without while its section is on.
+///
+/// ## The stand-ins of a section switched off
+///
+/// The struct of a section switched off is still built. A field that failed takes a stand-in:
+///
+/// | The field | Its stand-in |
+/// |---|---|
+/// | has a declared `default` | that default |
+/// | has none | `Default::default()`, so a field of a gated struct without a default implements `Default` |
+/// | has a declared default that cannot build the field | none: an error |
+/// | holds a derived struct and has a `default` | none: a derived struct reads no default of its own, so the `default` fails the stand-in; leave it off such a field |
+///
+/// The checks (`refine`) of a struct a default builds report nothing: they would judge
+/// defaults.
+///
+/// ## A check: `#[env(refine = path)]`
+///
+/// `#[env(refine = path)]` on a struct runs `fn(&Self, &mut RefineCtx<'_>)` once every field
+/// of the struct parsed, on every parse: checks across fields, which record their issues
+/// through `RefineCtx::push`. A value that parsed but that the check refuses is
+/// `Code::Rejected`.
+///
+/// | When | The check |
+/// |---|---|
+/// | a field of the struct's own failed | does not run, in a section switched off too |
+/// | a section below is switched off | still runs, and that section may hold stand-ins: a check that reads it looks at its switch first, or it judges stand-ins and reports a false error |
+///
+/// `ctx.var` takes a field, or a dotted path for a field of a nested struct (`"ftps.port"`),
+/// and gives the variable it reads, following `name`, `flatten` and nested structs; for a
+/// nested struct or a map it gives the prefix it reads under. It gives `None` for a name the
+/// struct does not have: a mistake in the code, which `expect` turns into a panic the check's
+/// first run shows.
+///
+/// ## When a check's error becomes a warning
+///
+/// An error the check records becomes a warning when what it names is read only by sections
+/// switched off:
+///
+/// | An error the check records about … | While that section is off |
+/// |---|---|
+/// | a variable that only sections switched off read | a warning |
+/// | a variable a field still on reads | stays an error |
+/// | the prefix `ctx.var` gives for a map or a nested struct, every name under it switched off | a warning |
+/// | the prefix of a section switched off (`ctx.var("mail")`): the section's switch counts as off for it, so a check that rejects the section as a whole reports a warning | a warning |
+/// | the switch's own variable (`ctx.var("mail.enabled")`) | stays an error |
+/// | the prefix of a section whose switch is flattened: that prefix is the switch's variable | stays an error |
 #[proc_macro_derive(EnvStruct, attributes(env))]
 pub fn derive(input: TokenStream) -> TokenStream {
     let derive_input = syn::parse_macro_input!(input as syn::DeriveInput);

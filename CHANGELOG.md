@@ -2,6 +2,32 @@
 
 ## 3.0.0 (2026-12-16)
 
+### Migrating from 2.x
+
+Each row is an item of "Breaking" below that needs a change in your code or your deployment. A
+compile error shows up at build time; a runtime change builds and behaves differently.
+
+| 2.x | 3.0 | What to do |
+|---|---|---|
+| `T::new()`, `T::with_prefix`, `T::from_vars`, `T::parse_from_env_vars` and the other entry points | `T::from_env`, `T::from_vars`, `T::parse` and `T::usage` of the trait `EnvStruct`, the prefix first | compile error: rename each call as the table under "Breaking" shows |
+| `Result<T, EnvStructError>` and its variants | `Result<T, Report>`, each `Issue` with a `Code` | compile error: match on `issue.code()` instead of the error's variants |
+| the text of an error | one line per issue, no caption | runtime change: code that matched on the text matches on the `Code` instead |
+| a `with` parser returning `Result<_, EnvStructError>` | `parse_from_env_vars` returns `Result<Field, Issue>`, `get_env_entries` the `Vec<EnvEntry>` | compile error: change the two signatures; build on `read_var` where the parser called `u64::parse_from_env_vars` |
+| `parse_from_env_var` of a type, `get_env_entries` returning a `Result` | `T::from_env` or `read_var(&EnvVars::process(), ..)`; `get_env_entries` returns the `Vec` | compile error: change the calls |
+| `EnvParseNested` implemented by hand | not supported | compile error: read the type through `EnvParsePrimitive` or `#[env(with = …)]` |
+| a glob import from another crate, or a trait method, named like a new export (`EnvStruct`, `Issue`, `Report`, `from_env`, `parse`, …) | the crate root and `prelude` export the new names | compile error where the names clash: import by name or rename |
+| a field type with an inherent `collect_from_env_vars` or `env_var` | the derive calls those names on every field's type | compile error with another signature; runtime change with the same one, which the parse then calls: rename the function |
+| `jiff::Zoned`, types of jiff 0.2 | jiff 1.1: `jiff::ZonedDateTime` | compile error: move to jiff 1.1 and its 1.0 changelog |
+| `envstruct_derive` pinned in `Cargo.toml` | pinned to the exact version of `envstruct` | build error on a mismatch: depend on `envstruct` alone |
+| an `#[env(...)]` attribute on the struct or enum itself | read; any key other than `refine` is refused | compile error: remove the attribute |
+| a map key two variables give (`APP_PORTS_1`, `APP_PORTS_01`), or one variable gives twice | `duplicate_key`, or `invalid` | runtime change: remove the duplicate variable or entry |
+| a raw identifier field `r#type` read `PREFIX_R#TYPE` | reads `PREFIX_TYPE` | runtime change: rename the variable |
+| a value that is not unicode took the default | `not_unicode` | runtime change: set a unicode value or unset the variable |
+| the `env_uppercase` feature | gone | build error: remove it from `features` |
+| `HashSet` split on `;` | split on `,`, as `Vec` | runtime change: write the set's items with `,`, or give `sep = ";"` |
+| an empty value (`NAME=`) was a value | counts as unset | runtime change: an `Option<String>` is `None`, a required field is `missing`; set a value or a default |
+| `EnvEntry { .. }` literals | `EnvEntry` is `#[non_exhaustive]`, with `required` and `description` | compile error: build it with `EnvEntry::new` and set those fields |
+
 ### Breaking
 
 - One parse replaces the entry points of 2.0. Every parse reads every field and reports every issue it
@@ -89,21 +115,16 @@
   the matching code.
 - The trait `EnvStruct` shares its name with the derive, so `use envstruct::EnvStruct;` imports both:
   the derive compiles, and `Config::from_env("APP")` works, without the prelude.
-- `#[env(gate)]` marks a switch that turns its section off. While it is off, an unset variable of the
+- `#[env(gate)]` marks a switch that turns its section off: while it is off, an unset variable of the
   section is not reported, a default that does not parse stays an error, and any other error of the
-  section becomes a warning that names the switch. The section is still built: a field that failed
-  takes its declared default, else `Default::default()`, so a field of a gated struct without a
-  default implements `Default`; a declared default that cannot build the field is an error.
-- `#[env(refine = path)]` on a struct runs a check across fields once each of its own fields has
-  parsed. It runs while a section below is off too, and such a section may hold stand-ins, so a check
-  that reads it looks at its switch. An error it records about a variable that only sections switched
-  off read, or about the prefix of a map or a nested struct whose every name is switched off, becomes a
-  warning; one about a variable a field still on reads stays an error. The switch of a section off
-  counts as off for an error about the section's prefix, but an error about the switch's own variable
-  stays an error, and so does one about the prefix of a section whose switch is flattened, since that
-  prefix is the switch's variable. A value that parsed but that the check refuses has the code
-  `Code::Rejected`. `RefineCtx::var("ftps.port")` gives the variable a field reads, following
-  `name`, `flatten` and nested structs, or `None` for a field the struct does not have.
+  section becomes a warning that names the switch. The section is still built from stand-ins, its
+  declared defaults or `Default::default()`; for the rules on them, see the `EnvStruct` derive's
+  documentation.
+- `#[env(refine = path)]` on a struct runs a check across fields once its own fields have parsed,
+  which records issues through `RefineCtx::push` (`Code::Rejected` for a value it refuses) and finds
+  a field's variable with `RefineCtx::var("ftps.port")`. An error it records about a section switched
+  off becomes a warning, and the check runs while a section below is off too; for when, see the
+  `EnvStruct` derive's documentation.
 - `unknown_vars` lists, as `unknown` warnings, the variables under a namespace that no field reads.
 - `Severity` and `Code` are `#[non_exhaustive]`, so new kinds of issue are no break.
 - `EnvJson` implements `Debug`, `Clone`, `Default`, `PartialEq` and `Eq` when its value does, so a
