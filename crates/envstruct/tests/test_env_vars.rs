@@ -183,3 +183,18 @@ fn test_from_vars_non_unicode_value() {
         EnvStructError::InvalidVarFormat(var_name) if var_name == "NAME"
     ));
 }
+
+#[test]
+fn the_debug_of_a_fixed_set_shows_names_not_values() {
+    // catches: deriving `Debug`, which prints every value of the set, secrets included
+    let vars = EnvVars::from([("APP_TOKEN", "SECRET-DEBUG"), ("APP_PORT", "1")]);
+    let shown = format!("{vars:?}");
+    assert_eq!(
+        shown,
+        r#"EnvVars { source: "fixed", names: ["APP_PORT", "APP_TOKEN"], .. }"#
+    );
+    assert_eq!(
+        format!("{:?}", EnvVars::process()),
+        r#"EnvVars { source: "process" }"#
+    );
+}
