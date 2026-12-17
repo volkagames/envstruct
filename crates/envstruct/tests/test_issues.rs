@@ -1121,3 +1121,118 @@ fn a_rejected_value_reads_as_refused_not_unparsed() {
     assert_eq!(issue.code(), "rejected");
     assert_eq!(issue.to_string(), "`APP_X` is rejected");
 }
+
+#[derive(EnvStruct, Debug, Default)]
+struct Mail {
+    #[env(gate)]
+    enabled: bool,
+    #[env(default = "localhost")]
+    host: String,
+    #[env(default = 25)]
+    port: u16,
+}
+
+fn refine_mail_section(_: &MailRoot, ctx: &mut RefineCtx<'_>) {
+    let var = ctx.var("mail").unwrap();
+    ctx.push(BasicIssue::new(var, BasicCode::Rejected, Severity::Error));
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = refine_mail_section)]
+struct MailRoot {
+    mail: Mail,
+}
+
+#[test]
+fn a_refine_error_about_the_prefix_of_a_section_off_is_a_warning() {
+    // catches: counting the switch of a section off as a field still on: every error about the
+    // section's own prefix stayed an error, since the switch lies under it
+    let vars = EnvVars::from([("APP_MAIL_ENABLED", "false")]);
+    let (value, issues) = MailRoot::safe_parse(&vars, "APP");
+    assert!(value.is_some(), "{issues:?}");
+    assert_eq!(
+        summary(&issues),
+        vec![issue("APP_MAIL", "rejected", Severity::Warning)]
+    );
+}
+
+#[test]
+fn a_refine_error_about_the_prefix_of_a_section_on_stays_an_error() {
+    // catches: remembering the switches of a section that is on
+    let vars = EnvVars::from([("APP_MAIL_ENABLED", "true")]);
+    let (value, issues) = MailRoot::safe_parse(&vars, "APP");
+    assert!(value.is_none());
+    assert_eq!(
+        summary(&issues),
+        vec![issue("APP_MAIL", "rejected", Severity::Error)]
+    );
+}
+
+fn refine_mail_switch(_: &MailSwitch, ctx: &mut RefineCtx<'_>) {
+    let var = ctx.var("mail.enabled").unwrap();
+    ctx.push(BasicIssue::new(var, BasicCode::Rejected, Severity::Error));
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = refine_mail_switch)]
+struct MailSwitch {
+    mail: Mail,
+}
+
+#[test]
+fn a_refine_error_about_the_switch_of_a_section_off_stays_an_error() {
+    // catches: letting a switch stand off for an error about its own variable, which was read and
+    // turned the section off
+    let vars = EnvVars::from([("APP_MAIL_ENABLED", "false")]);
+    let (value, issues) = MailSwitch::safe_parse(&vars, "APP");
+    assert!(value.is_none());
+    assert_eq!(
+        summary(&issues),
+        vec![issue("APP_MAIL_ENABLED", "rejected", Severity::Error)]
+    );
+}
+
+#[test]
+fn a_direct_parse_keeps_an_error_about_a_switch_an_error() {
+    // catches: the same, where no fields are listed and only the remembered names decide
+    let vars = EnvVars::from([("APP_MAIL_ENABLED", "false")]);
+    let mut sink = IssueSink::new();
+    let value = MailSwitch::collect_from_env_vars(&vars, "APP", None, &mut sink);
+    assert!(value.is_some());
+    assert_eq!(
+        summary(sink.issues()),
+        vec![issue("APP_MAIL_ENABLED", "rejected", Severity::Error)]
+    );
+}
+
+#[derive(EnvStruct, Debug, Default)]
+struct Pinned {
+    #[env(flatten, gate)]
+    pin: Option<bool>,
+    #[env(default = 1)]
+    level: u16,
+}
+
+fn refine_pinned(_: &PinnedRoot, ctx: &mut RefineCtx<'_>) {
+    let var = ctx.var("pinned").unwrap();
+    ctx.push(BasicIssue::new(var, BasicCode::Rejected, Severity::Error));
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = refine_pinned)]
+struct PinnedRoot {
+    pinned: Pinned,
+}
+
+#[test]
+fn an_error_about_the_prefix_a_flattened_switch_reads_stays_an_error() {
+    // catches: softening an error about a flattened switch: its variable is the section's prefix,
+    // so the error names the switch itself, which was read and turned the section off
+    let vars = EnvVars::from([("APP_PINNED", "false")]);
+    let (value, issues) = PinnedRoot::safe_parse(&vars, "APP");
+    assert!(value.is_none());
+    assert_eq!(
+        summary(&issues),
+        vec![issue("APP_PINNED", "rejected", Severity::Error)]
+    );
+}

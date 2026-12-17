@@ -17,7 +17,9 @@
 //!   fields parsed, that reports through a [`RefineCtx`]. A section below that is off may hold
 //!   stand-ins, so a check that reads one looks at its switch. An error a `refine` records about a
 //!   variable, or a prefix, that only sections switched off read becomes a warning; a variable a
-//!   field still on reads stays an error (under `safe_parse`, which lists the fields).
+//!   field still on reads stays an error (under `safe_parse`, which lists the fields). The switch
+//!   of a section off counts as off for an error about the section's prefix, but an error about the
+//!   switch's own variable stays an error.
 
 use crate::*;
 
@@ -453,6 +455,17 @@ struct Inactive {
     /// A variable name, or a map's `PREFIX_*` pattern.
     name: String,
     gate: String,
+    /// The name is a switch of the section: it stands off for an error about a prefix above it,
+    /// the section's, but an error about the switch's own variable is about a variable that was
+    /// read and decided, and stays an error.
+    switch: bool,
+}
+
+impl Inactive {
+    /// Whether this remembered name stands switched off for an error about `var`.
+    fn off_for(&self, var: &str) -> bool {
+        covers(&self.name, var) && !(self.switch && self.name == var)
+    }
 }
 
 /// A position in the sink, taken where a struct's parse starts. Called by the derive.
@@ -530,7 +543,7 @@ impl IssueSink {
         let gate = self
             .inactive
             .iter()
-            .find(|inactive| softens && covers(&inactive.name, issue.var()))
+            .find(|inactive| softens && inactive.off_for(issue.var()))
             .map(|inactive| inactive.gate.clone());
         match gate {
             Some(gate) => self.issues.push(Box::new(Softened { inner: issue, gate })),
@@ -556,7 +569,7 @@ impl IssueSink {
             let off = self
                 .inactive
                 .iter()
-                .filter(|other| other.name == name)
+                .filter(|other| other.name == name && other.off_for(var))
                 .count();
             if listed > off {
                 return false;
@@ -636,8 +649,8 @@ impl IssueSink {
     /// Switches off what was recorded since `mark` for the section `gate` turned off: an error
     /// with code `missing` is dropped; an error with code `invalid_default` stays an error; any
     /// other error becomes [`Softened`]; a warning stays as it is. Then remembers the
-    /// variables of `entries` but `gates` as inactive, for issues a `refine` of an enclosing struct
-    /// records later. Called by the derive.
+    /// variables of `entries` as inactive, `gates` as the section's switches, for issues a `refine`
+    /// of an enclosing struct records later. Called by the derive.
     #[doc(hidden)]
     pub fn switch_off(
         &mut self,
@@ -657,13 +670,11 @@ impl IssueSink {
                 }));
             }
         }
-        let inactive = entries
-            .into_iter()
-            .filter(|entry| !gates.contains(&entry.name))
-            .map(|entry| Inactive {
-                name: entry.name,
-                gate: gate.to_owned(),
-            });
+        let inactive = entries.into_iter().map(|entry| Inactive {
+            switch: gates.contains(&entry.name),
+            name: entry.name,
+            gate: gate.to_owned(),
+        });
         // The section's entries include every entry of the sections below it, so the names those
         // sections remembered are replaced, never counted twice.
         self.inactive
