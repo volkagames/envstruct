@@ -19,7 +19,7 @@ use std::{
 ///     port: u16,
 /// }
 ///
-/// let config = Config::with_prefix_from_vars("APP", [("APP_PORT", "8080")]).unwrap();
+/// let config = Config::from_vars("APP", [("APP_PORT", "8080")]).unwrap();
 /// assert_eq!(config.port, 8080);
 /// ```
 #[derive(Clone)]

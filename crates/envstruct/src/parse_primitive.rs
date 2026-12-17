@@ -39,7 +39,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 /// assert_eq!(config.load.0, 50);
 ///
 /// // a value the parser refuses is an invalid value of the variable
-/// let report = Config::from_vars("", [("LOAD", "120%")]).unwrap_err();
+/// let Err(report) = Config::from_vars("", [("LOAD", "120%")]) else {
+///     panic!("120% is above 100");
+/// };
 /// assert_eq!(report[0].code(), &Code::Invalid);
 /// assert_eq!(
 ///     report.to_string(),

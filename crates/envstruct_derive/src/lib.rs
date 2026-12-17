@@ -189,35 +189,6 @@ impl ToTokens for EnvStructInputReceiver {
                 }
             }
             ast::Data::Struct(fields) => {
-                let field_exprs: Vec<_> = fields
-                    .iter()
-                    .enumerate()
-                    .map(|(index, field)| {
-                        let field_name = field.name_exr(index);
-                        let field_type = field.type_expr();
-                        let var_default = field.default_expr();
-                        let var_name_expr = field.var_name_expr();
-
-                        if field.skip {
-                             quote_spanned! {field.ty.span() =>
-                                #field_name: ::core::default::Default::default()
-                            }
-                        } else if field.secret {
-                            quote_spanned! {field.ty.span() =>
-                                #field_name: ::core::convert::Into::into(
-                                    #field_type::parse_from_env_vars(vars, #var_name_expr, #var_default)
-                                        .map_err(::envstruct::EnvStructError::into_secret)?
-                                )
-                            }
-                        } else {
-                            quote_spanned! {field.ty.span() =>
-                                #field_name: ::core::convert::Into::into(#field_type::parse_from_env_vars(vars, #var_name_expr, #var_default)?)
-                            }
-                        }
-
-                    })
-                    .collect();
-
                 let inspect_exprs: Vec<_> = fields
                     .iter()
                     .filter(|field| !field.skip)
@@ -229,12 +200,11 @@ impl ToTokens for EnvStructInputReceiver {
                             quote_spanned! {field.ty.span() =>
                                 ::envstruct::secret_entries(
                                     #field_type::get_env_entries(#var_name_expr, #var_default)
-                                        .map_err(::envstruct::EnvStructError::into_secret)?
                                 )
                             }
                         } else {
                             quote_spanned! {field.ty.span() =>
-                                #field_type::get_env_entries(#var_name_expr, #var_default)?
+                                #field_type::get_env_entries(#var_name_expr, #var_default)
                             }
                         }
                     })
@@ -246,33 +216,14 @@ impl ToTokens for EnvStructInputReceiver {
                 quote! {
                     #[allow(clippy::useless_conversion)]
                     impl #imp ::envstruct::EnvParseNested for #ident #ty #where_clause {
-                        fn parse_from_env_var(
-                            prefix: impl ::core::convert::AsRef<str>,
-                            default: ::core::option::Option<&str>,
-                        ) -> ::core::result::Result<Self, ::envstruct::EnvStructError> {
-                            <Self as ::envstruct::EnvParseNested>::parse_from_env_vars(&::envstruct::EnvVars::process(), prefix, default)
-                        }
-
-                        fn parse_from_env_vars(
-                            vars: &::envstruct::EnvVars,
-                            prefix: impl ::core::convert::AsRef<str>,
-                            default: ::core::option::Option<&str>,
-                        ) -> ::core::result::Result<Self, ::envstruct::EnvStructError> {
-                            ::core::result::Result::Ok(Self {
-                                #( #field_exprs, )*
-                            })
-                        }
-
                         fn get_env_entries(
                             prefix: impl ::core::convert::AsRef<str>,
                             default: ::core::option::Option<&str>,
-                        ) -> ::core::result::Result<::std::vec::Vec<::envstruct::EnvEntry>, ::envstruct::EnvStructError> {
-                            ::core::result::Result::Ok(
-                                ::std::vec![#( #inspect_exprs, )*]
-                                    .into_iter()
-                                    .flatten()
-                                    .collect(),
-                            )
+                        ) -> ::std::vec::Vec<::envstruct::EnvEntry> {
+                            ::std::vec![#( #inspect_exprs, )*]
+                                .into_iter()
+                                .flatten()
+                                .collect()
                         }
 
                         #collect_fn
@@ -283,11 +234,12 @@ impl ToTokens for EnvStructInputReceiver {
             }
         };
 
-        // The generated code calls trait functions on the field types (`u16::parse_from_env_vars`),
-        // which resolve only with the traits in scope. A user who imports just the derive has the
-        // prelude nowhere, so the impl shares a block with the trait imports; `as _` binds no name,
-        // shadowing nothing of the user's. `EnvParseNested` is in scope inside its own impl
-        // already; it is imported too, so the block does not lean on that rule.
+        // The generated code calls trait functions on the field types
+        // (`u16::collect_from_env_vars`), which resolve only with the traits in scope. A
+        // user who imports just the derive has the prelude nowhere, so the impl shares a
+        // block with the trait imports; `as _` binds no name, shadowing nothing of the
+        // user's. `EnvParseNested` is in scope inside its own impl already; it is imported
+        // too, so the block does not lean on that rule.
         tokens.extend(quote! {
             const _: () = {
                 use ::envstruct::{EnvParseNested as _, EnvParsePrimitive as _};
@@ -494,22 +446,12 @@ fn collect_fn(
         };
         // Switches off what the section recorded since its mark. A section with a field that failed
         // is switched off before its stand-ins are built, so a stand-in that cannot be
-        // built stays an error; one that parsed, after its `refine`, which then ran. An
-        // error listing the section's variables is recorded after the switch, so it stays
-        // an error too.
+        // built stays an error; one that parsed, after its `refine`, which then ran.
         let switch_off = |when: proc_macro2::TokenStream| {
             quote! {
                 if let (true, ::core::option::Option::Some(__envstruct_gate)) = (#when, &__envstruct_off) {
                     let __envstruct_entries = <Self as ::envstruct::EnvParseNested>::get_env_entries(__envstruct_prefix, default);
-                    match __envstruct_entries {
-                        ::core::result::Result::Ok(__envstruct_entries) => {
-                            sink.switch_off(__envstruct_mark, __envstruct_entries, &__envstruct_gates, __envstruct_gate);
-                        }
-                        ::core::result::Result::Err(__envstruct_err) => {
-                            sink.switch_off(__envstruct_mark, ::std::vec::Vec::new(), &__envstruct_gates, __envstruct_gate);
-                            sink.push(::envstruct::BasicIssue::from(__envstruct_err));
-                        }
-                    }
+                    sink.switch_off(__envstruct_mark, __envstruct_entries, &__envstruct_gates, __envstruct_gate);
                 }
             }
         };
