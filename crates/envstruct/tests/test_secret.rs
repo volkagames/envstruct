@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use envstruct::prelude::*;
+use std::error::Error as _;
 
 /// Every place an error shows itself: `Display`, `Debug` and every cause.
 fn shown(err: &dyn std::error::Error) -> String {
@@ -33,7 +34,7 @@ struct Conf {
 }
 
 #[test]
-fn safe_parse_hides_every_secret_value_and_shows_the_rest() {
+fn parse_hides_every_secret_value_and_shows_the_rest() {
     let vars = EnvVars::from([
         ("APP_TOKEN", "SECRET-1"),
         ("APP_BLOB", "SECRET-2["),
@@ -42,9 +43,9 @@ fn safe_parse_hides_every_secret_value_and_shows_the_rest() {
         ("APP_KEYS_A", "SECRET-4"),
         ("APP_PLAIN", "80a"),
     ]);
-    let (value, issues) = Conf::safe_parse(&vars, "APP");
+    let (value, report) = Conf::parse("APP", &vars);
     assert!(value.is_none());
-    let vars: Vec<_> = issues.iter().map(|issue| issue.var()).collect();
+    let vars: Vec<_> = report.iter().map(|issue| issue.var()).collect();
     assert_eq!(
         vars,
         [
@@ -55,69 +56,15 @@ fn safe_parse_hides_every_secret_value_and_shows_the_rest() {
             "APP_PLAIN"
         ]
     );
-    for issue in &issues[..4] {
+    for issue in &report[..4] {
         assert_eq!(issue.value(), Some(SECRET_VALUE), "{}", issue.var());
-        let text = shown(&**issue);
+        let text = shown(issue);
         assert!(!text.contains("SECRET-"), "{text}");
     }
     // the control: a variable not marked secret shows its value
-    let plain = &issues[4];
+    let plain = &report[4];
     assert_eq!(plain.value(), Some("80a"));
     assert_eq!(plain.to_string(), "`APP_PLAIN`: value `80a` does not parse");
-}
-
-#[derive(EnvStruct, Debug)]
-struct Token {
-    #[env(secret)]
-    token: u64,
-}
-
-#[derive(EnvStruct, Debug)]
-struct Blob {
-    #[env(secret, with = WithJson::<Vec<u8>>)]
-    blob: Vec<u8>,
-}
-
-#[derive(EnvStruct, Debug)]
-struct Nested {
-    #[env(secret)]
-    creds: Creds,
-}
-
-#[derive(EnvStruct, Debug)]
-struct Keys {
-    #[env(secret)]
-    keys: EnvMap<String, u16>,
-}
-
-#[derive(EnvStruct, Debug)]
-struct Plain {
-    token: u64,
-}
-
-#[test]
-fn the_fail_fast_parse_hides_every_secret_value_and_shows_the_rest() {
-    let errors = [
-        Token::with_prefix_from_vars("APP", [("APP_TOKEN", "SECRET-1")]).unwrap_err(),
-        Blob::with_prefix_from_vars("APP", [("APP_BLOB", "SECRET-2[")]).unwrap_err(),
-        Nested::with_prefix_from_vars(
-            "APP",
-            [("APP_CREDS_USER", "admin"), ("APP_CREDS_PORT", "SECRET-3")],
-        )
-        .unwrap_err(),
-        Keys::with_prefix_from_vars("APP", [("APP_KEYS_A", "SECRET-4")]).unwrap_err(),
-    ];
-    for err in &errors {
-        assert!(
-            matches!(err, EnvStructError::ParseEnvError { var_value, .. } if var_value == SECRET_VALUE),
-            "{err:?}"
-        );
-        let text = shown(err);
-        assert!(!text.contains("SECRET-"), "{text}");
-    }
-    // the control: a variable not marked secret shows its value
-    let err = Plain::with_prefix_from_vars("APP", [("APP_TOKEN", "80a")]).unwrap_err();
-    assert!(err.to_string().contains("`80a`"), "{err}");
 }
 
 #[derive(EnvStruct, Debug)]
@@ -128,18 +75,11 @@ struct BadDefault {
 
 #[test]
 fn a_secret_default_that_does_not_parse_is_hidden() {
-    let err = BadDefault::with_prefix_from_vars("APP", [("OTHER", "1")]).unwrap_err();
-    assert!(
-        matches!(&err, EnvStructError::ParseDefaultError { var_value, .. } if var_value == SECRET_VALUE),
-        "{err:?}"
-    );
-    assert!(!shown(&err).contains("SECRET-"), "{err:?}");
-
-    let (_, issues) = BadDefault::safe_parse(&EnvVars::from([("OTHER", "1")]), "APP");
-    assert_eq!(issues.len(), 1);
-    assert_eq!(issues[0].code(), "invalid_default");
-    assert_eq!(issues[0].value(), Some(SECRET_VALUE));
-    assert!(!shown(&*issues[0]).contains("SECRET-"));
+    let (_, report) = BadDefault::parse("APP", &EnvVars::from([("OTHER", "1")]));
+    assert_eq!(report.len(), 1);
+    assert_eq!(report[0].code().as_str(), "invalid_default");
+    assert_eq!(report[0].value(), Some(SECRET_VALUE));
+    assert!(!shown(&report[0]).contains("SECRET-"));
 }
 
 #[derive(EnvStruct, Debug)]
@@ -162,7 +102,7 @@ struct Db {
 
 #[test]
 fn the_usage_table_hides_a_secret_default() {
-    let usage = Db::usage_with_prefix("APP").unwrap();
+    let usage = Db::usage("APP");
     assert!(!usage.contains("SECRET-"), "{usage}");
     for var in ["APP_PASSWORD", "APP_LOGIN_PASSWORD", "APP_LOGIN_PORT"] {
         let line = usage.lines().find(|line| line.contains(var)).unwrap();
@@ -183,61 +123,36 @@ struct Section {
 #[test]
 fn a_softened_secret_stays_hidden() {
     let vars = EnvVars::from([("APP", "false"), ("APP_TOKEN", "SECRET-8")]);
-    let (value, issues) = Section::safe_parse(&vars, "APP");
+    let (value, report) = Section::parse("APP", &vars);
     assert!(value.is_some());
-    assert_eq!(issues.len(), 1);
-    assert_eq!(issues[0].severity(), Severity::Warning);
-    assert_eq!(issues[0].value(), Some(SECRET_VALUE));
-    assert!(!shown(&*issues[0]).contains("SECRET-"));
+    assert_eq!(report.len(), 1);
+    assert_eq!(report[0].severity(), Severity::Warning);
+    assert_eq!(report[0].value(), Some(SECRET_VALUE));
+    assert!(!shown(&report[0]).contains("SECRET-"));
 }
 
-/// A parse type written by hand that records its failure with the public API only.
-#[derive(Debug)]
-struct Hand(u64);
+/// A `with` parser written by hand that records its failure with the public API only.
+struct Hand;
 
-impl EnvParseNested for Hand {
-    fn parse_from_env_var(
-        var_name: impl AsRef<str>,
-        default: Option<&str>,
-    ) -> Result<Self, EnvStructError> {
-        Self::parse_from_env_vars(&EnvVars::process(), var_name, default)
-    }
-
+impl Hand {
     fn parse_from_env_vars(
         vars: &EnvVars,
         var_name: impl AsRef<str>,
         default: Option<&str>,
-    ) -> Result<Self, EnvStructError> {
-        Ok(Hand(u64::parse_from_env_vars(vars, var_name, default)?))
+    ) -> Result<u64, Issue> {
+        read_var(vars, var_name.as_ref(), default, |val| {
+            Ok(val.trim().parse()?)
+        })
     }
 
-    fn collect_from_env_vars(
-        vars: &EnvVars,
-        var_name: impl AsRef<str>,
-        default: Option<&str>,
-        sink: &mut IssueSink,
-    ) -> Option<Self> {
-        let parsed = Self::parse_from_env_vars(vars, var_name, default);
-        match parsed {
-            Ok(hand) => Some(hand),
-            Err(err) => {
-                sink.push(BasicIssue::from(err));
-                None
-            }
-        }
-    }
-
-    fn get_env_entries(
-        prefix: impl AsRef<str>,
-        default: Option<&str>,
-    ) -> Result<Vec<EnvEntry>, EnvStructError> {
-        u64::get_env_entries(prefix, default)
+    fn get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Vec<EnvEntry> {
+        <u64 as EnvParsePrimitive>::get_env_entries(prefix, default)
     }
 }
 
 fn refine_vault(vault: &Vault, ctx: &mut RefineCtx<'_>) {
     if vault.key.len() < 8 {
-        let issue = BasicIssue::new(ctx.var("key").unwrap(), BasicCode::Invalid, Severity::Error)
+        let issue = Issue::new(ctx.var("key").unwrap(), Code::Invalid, Severity::Error)
             .with_value(vault.key.clone());
         ctx.push(issue);
     }
@@ -251,8 +166,8 @@ struct Vault {
 
 #[derive(EnvStruct, Debug)]
 struct Recorded {
-    #[env(secret)]
-    hand: Hand,
+    #[env(secret, with = Hand)]
+    hand: u64,
     #[env(secret)]
     vault: Vault,
     plain: u16,
@@ -265,20 +180,20 @@ fn an_issue_recorded_by_hand_inside_a_secret_field_is_hidden() {
         ("APP_VAULT_KEY", "SECRET"),
         ("APP_PLAIN", "80a"),
     ]);
-    let (_, issues) = Recorded::safe_parse(&vars, "APP");
-    let vars: Vec<_> = issues.iter().map(|issue| issue.var()).collect();
+    let (_, report) = Recorded::parse("APP", &vars);
+    let vars: Vec<_> = report.iter().map(|issue| issue.var()).collect();
     assert_eq!(vars, ["APP_HAND", "APP_VAULT_KEY", "APP_PLAIN"]);
-    for issue in &issues[..2] {
+    for issue in &report[..2] {
         assert_eq!(issue.value(), Some(SECRET_VALUE), "{}", issue.var());
-        assert_eq!(issue.code(), "invalid");
-        let text = shown(&**issue);
+        assert_eq!(issue.code().as_str(), "invalid");
+        let text = shown(issue);
         assert!(
             !text.contains("SECRET-") && !text.contains("`SECRET`"),
             "{text}"
         );
     }
     // the control: past the secret fields a value is shown again
-    assert_eq!(issues[2].value(), Some("80a"));
+    assert_eq!(report[2].value(), Some("80a"));
 }
 
 #[derive(EnvStruct, Debug)]
@@ -306,58 +221,30 @@ fn a_secret_inside_a_secret_keeps_the_outer_one_hidden() {
         ("APP_MAYBE_PORT", "SECRET-12"),
         ("APP_PLAIN", "80a"),
     ]);
-    let (_, issues) = Layered::safe_parse(&vars, "APP");
-    let vars: Vec<_> = issues.iter().map(|issue| issue.var()).collect();
+    let (_, report) = Layered::parse("APP", &vars);
+    let vars: Vec<_> = report.iter().map(|issue| issue.var()).collect();
     assert_eq!(
         vars,
         ["APP_INNER_A", "APP_INNER_B", "APP_MAYBE_PORT", "APP_PLAIN"]
     );
     // `b` is read after the inner secret `a` ends, still inside the outer one
-    for issue in &issues[..3] {
+    for issue in &report[..3] {
         assert_eq!(issue.value(), Some(SECRET_VALUE), "{}", issue.var());
-        let text = shown(&**issue);
+        let text = shown(issue);
         assert!(!text.contains("SECRET-"), "{text}");
     }
-    assert_eq!(issues[3].value(), Some("80a"));
-}
-
-/// An application's issue whose own text quotes the value, with no `value()` and no cause.
-#[derive(Debug)]
-struct TooShort {
-    var: String,
-    key: String,
-}
-
-impl std::fmt::Display for TooShort {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "`{}`: key `{}` is too short", self.var, self.key)
-    }
-}
-
-impl std::error::Error for TooShort {}
-
-impl Issue for TooShort {
-    fn var(&self) -> &str {
-        &self.var
-    }
-
-    fn code(&self) -> &str {
-        "too_short"
-    }
-
-    fn severity(&self) -> Severity {
-        Severity::Error
-    }
+    assert_eq!(report[3].value(), Some("80a"));
 }
 
 fn refine_lock(lock: &Lock, ctx: &mut RefineCtx<'_>) {
     let var = ctx.var("key").unwrap();
-    ctx.push(TooShort {
-        var: var.clone(),
-        key: lock.key.clone(),
-    });
+    // an application's own text that quotes the value, with no value and no source of its own
     ctx.push(
-        BasicIssue::new(var, BasicCode::Invalid, Severity::Warning)
+        Issue::error(var.clone(), Code::Custom("too_short".into()))
+            .with_message(format!("key `{}` is too short", lock.key)),
+    );
+    ctx.push(
+        Issue::new(var, Code::Invalid, Severity::Warning)
             .with_source(format!("rejected {}", lock.key)),
     );
 }
@@ -379,19 +266,19 @@ struct Locked {
 #[test]
 fn every_issue_inside_a_secret_field_has_the_library_text() {
     let vars = EnvVars::from([("APP_LOCK_KEY", "SECRET-13")]);
-    let (_, issues) = Locked::safe_parse(&vars, "APP");
-    for issue in &issues {
-        let text = shown(&**issue);
+    let (_, report) = Locked::parse("APP", &vars);
+    for issue in &report {
+        let text = shown(issue);
         assert!(!text.contains("SECRET-"), "{text}");
     }
-    let summary: Vec<_> = issues
+    let summary: Vec<_> = report
         .iter()
         .map(|issue| {
             (
                 issue.var(),
-                issue.code(),
+                issue.code().as_str(),
                 issue.value(),
-                std::error::Error::source(&**issue).is_some(),
+                issue.source().is_some(),
                 issue.to_string(),
             )
         })
@@ -399,7 +286,7 @@ fn every_issue_inside_a_secret_field_has_the_library_text() {
     assert_eq!(
         summary,
         [
-            // the application's own text quoted the value: replaced, its code kept
+            // the application's own text quoted the value: the message is dropped, its code kept
             (
                 "APP_LOCK_KEY",
                 "too_short",
@@ -427,59 +314,6 @@ fn every_issue_inside_a_secret_field_has_the_library_text() {
     );
 }
 
-/// A parse type written by hand whose entries cannot be listed: its error quotes a default.
-#[derive(Debug)]
-struct BadEntries(u64);
-
-impl EnvParseNested for BadEntries {
-    fn parse_from_env_var(
-        var_name: impl AsRef<str>,
-        default: Option<&str>,
-    ) -> Result<Self, EnvStructError> {
-        Self::parse_from_env_vars(&EnvVars::process(), var_name, default)
-    }
-
-    fn parse_from_env_vars(
-        vars: &EnvVars,
-        var_name: impl AsRef<str>,
-        default: Option<&str>,
-    ) -> Result<Self, EnvStructError> {
-        Ok(BadEntries(u64::parse_from_env_vars(
-            vars, var_name, default,
-        )?))
-    }
-
-    fn get_env_entries(
-        prefix: impl AsRef<str>,
-        _default: Option<&str>,
-    ) -> Result<Vec<EnvEntry>, EnvStructError> {
-        Err(EnvStructError::ParseDefaultError {
-            var_name: prefix.as_ref().to_owned(),
-            var_value: "SECRET-14".to_owned(),
-            source: "SECRET-14 is no number".into(),
-        })
-    }
-}
-
-#[derive(EnvStruct, Debug)]
-struct Listed {
-    #[env(secret)]
-    bad: BadEntries,
-}
-
-#[test]
-fn an_entries_error_of_a_secret_field_is_hidden() {
-    let err = Listed::usage_with_prefix("APP").unwrap_err();
-    assert!(!shown(&err).contains("SECRET-"), "{err:?}");
-
-    let (_, issues) = Listed::safe_parse(&EnvVars::from([("APP_BAD", "1")]), "APP");
-    assert!(!issues.is_empty());
-    for issue in &issues {
-        let text = shown(&**issue);
-        assert!(!text.contains("SECRET-"), "{text}");
-    }
-}
-
 #[derive(EnvStruct, Debug)]
 struct One {
     a: u16,
@@ -499,23 +333,21 @@ fn the_default_of_a_secret_stand_in_is_hidden() {
     // catches recording the error of a stand-in that cannot be built outside the secret field:
     // it would show the default as its value
     let vars = EnvVars::from([("APP", "false"), ("APP_PAIR_A", "SECRET-10")]);
-    let (value, issues) = SecretStandIn::safe_parse(&vars, "APP");
+    let (value, report) = SecretStandIn::parse("APP", &vars);
     assert!(value.is_none());
-    assert!(issues.iter().any(|issue| issue.code() == "invalid_default"));
-    for issue in &issues {
-        let text = format!("{} {:?}", shown(&**issue), issue.value());
+    assert!(report
+        .iter()
+        .any(|issue| issue.code().as_str() == "invalid_default"));
+    for issue in &report {
+        let text = format!("{} {:?}", shown(issue), issue.value());
         assert!(!text.contains("SECRET-"), "{text}");
     }
 }
 
 fn refine_refused(refused: &Refused, ctx: &mut RefineCtx<'_>) {
     ctx.push(
-        BasicIssue::new(
-            ctx.var("key").unwrap(),
-            BasicCode::Rejected,
-            Severity::Error,
-        )
-        .with_value(refused.key.clone()),
+        Issue::new(ctx.var("key").unwrap(), Code::Rejected, Severity::Error)
+            .with_value(refused.key.clone()),
     );
 }
 
@@ -535,11 +367,18 @@ struct Refusing {
 #[test]
 fn a_rejected_secret_value_is_hidden() {
     let vars = EnvVars::from([("APP_REFUSED_KEY", "SECRET-15")]);
-    let (value, issues) = Refusing::safe_parse(&vars, "APP");
+    let (value, report) = Refusing::parse("APP", &vars);
     assert!(value.is_none());
-    let summary: Vec<_> = issues
+    let summary: Vec<_> = report
         .iter()
-        .map(|issue| (issue.var(), issue.code(), issue.value(), issue.to_string()))
+        .map(|issue| {
+            (
+                issue.var(),
+                issue.code().as_str(),
+                issue.value(),
+                issue.to_string(),
+            )
+        })
         .collect();
     assert_eq!(
         summary,
@@ -550,16 +389,16 @@ fn a_rejected_secret_value_is_hidden() {
             format!("`APP_REFUSED_KEY`: value `{SECRET_VALUE}` is rejected"),
         )]
     );
-    for issue in &issues {
-        let text = shown(&**issue);
+    for issue in &report {
+        let text = shown(issue);
         assert!(!text.contains("SECRET-"), "{text}");
     }
 }
 
 fn refine_refused_bare(_: &RefusedBare, ctx: &mut RefineCtx<'_>) {
-    ctx.push(BasicIssue::new(
+    ctx.push(Issue::new(
         ctx.var("key").unwrap(),
-        BasicCode::Rejected,
+        Code::Rejected,
         Severity::Error,
     ));
 }
@@ -581,7 +420,7 @@ struct RefusingBare {
 #[test]
 fn a_rejected_secret_without_a_value_has_the_library_text() {
     let vars = EnvVars::from([("APP_REFUSED_KEY", "SECRET-16")]);
-    let (_, issues) = RefusingBare::safe_parse(&vars, "APP");
-    let texts: Vec<_> = issues.iter().map(ToString::to_string).collect();
+    let (_, report) = RefusingBare::parse("APP", &vars);
+    let texts: Vec<_> = report.iter().map(ToString::to_string).collect();
     assert_eq!(texts, ["`APP_REFUSED_KEY` is rejected"]);
 }

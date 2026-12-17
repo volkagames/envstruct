@@ -1,15 +1,16 @@
 #![allow(dead_code)]
 
 use envstruct::prelude::*;
+use std::error::Error as _;
 
 /// Every issue as `(var, code, severity)`, in order.
-fn summary(issues: &[Box<dyn Issue>]) -> Vec<(String, String, Severity)> {
+fn summary(issues: &[Issue]) -> Vec<(String, String, Severity)> {
     issues
         .iter()
         .map(|issue| {
             (
                 issue.var().to_owned(),
-                issue.code().to_owned(),
+                issue.code().as_str().to_owned(),
                 issue.severity(),
             )
         })
@@ -18,17 +19,6 @@ fn summary(issues: &[Box<dyn Issue>]) -> Vec<(String, String, Severity)> {
 
 fn issue(var: &str, code: &str, severity: Severity) -> (String, String, Severity) {
     (var.to_owned(), code.to_owned(), severity)
-}
-
-/// Every message of `err`'s chain, outermost first.
-fn chain(err: &dyn std::error::Error) -> Vec<String> {
-    let mut messages = vec![err.to_string()];
-    let mut source = err.source();
-    while let Some(cause) = source {
-        messages.push(cause.to_string());
-        source = cause.source();
-    }
-    messages
 }
 
 #[derive(EnvStruct, Debug)]
@@ -55,10 +45,10 @@ fn every_issue_is_reported_at_once() {
         ("APP_DB_POOL", "many"),
         ("APP_REPLICA_POOL", "x"),
     ]);
-    let (value, issues) = App::safe_parse(&vars, "APP");
+    let (value, report) = App::parse("APP", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![
             issue("APP_PORT", "invalid", Severity::Error),
             issue("APP_WORKERS", "invalid", Severity::Error),
@@ -79,8 +69,8 @@ fn a_clean_parse_has_no_issues() {
         ("APP_NAME", "app"),
         ("APP_DB_DSN", "pg://"),
     ]);
-    let (value, issues) = App::safe_parse(&vars, "APP");
-    assert!(issues.is_empty(), "{issues:?}");
+    let (value, report) = App::parse("APP", &vars);
+    assert!(report.is_empty(), "{report:?}");
     let app = value.unwrap();
     assert_eq!((app.port, app.db.pool), (80, 5));
     assert!(app.replica.is_none());
@@ -94,19 +84,19 @@ struct Token {
 #[test]
 fn an_issue_shows_the_value_that_does_not_parse() {
     let vars = EnvVars::from([("APP_TOKEN", "12x")]);
-    let (_, issues) = Token::safe_parse(&vars, "APP");
-    assert_eq!(issues.len(), 1);
-    let issue = &issues[0];
+    let (_, report) = Token::parse("APP", &vars);
+    assert_eq!(report.len(), 1);
+    let issue = &report[0];
     assert_eq!(issue.value(), Some("12x"));
     assert_eq!(issue.to_string(), "`APP_TOKEN`: value `12x` does not parse");
     // the cause stays a link: the type's own refusal
-    assert!(std::error::Error::source(&**issue).is_some());
+    assert!(issue.source().is_some());
 }
 
 fn refine_ftps(env: &Ftps, ctx: &mut RefineCtx<'_>) {
     if env.pasv_min > env.pasv_max {
         let var = ctx.var("pasv_min").unwrap();
-        ctx.push(BasicIssue::new(var, BasicCode::Invalid, Severity::Error));
+        ctx.push(Issue::new(var, Code::Invalid, Severity::Error));
     }
 }
 
@@ -130,10 +120,10 @@ fn a_gate_off_softens_its_section_and_still_builds_it() {
         ("APP_FTPS_PORT", "nowhere"),
         ("APP_FTPS_PASV_MIN", "9"),
     ]);
-    let (value, issues) = Ftps::safe_parse(&vars, "APP_FTPS");
+    let (value, report) = Ftps::parse("APP_FTPS", &vars);
     // the refine judges only parsed values, so with the port broken it does not run
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![issue("APP_FTPS_PORT", "invalid", Severity::Warning)]
     );
     // the field that failed took its declared default; catches a stand-in of `Default::default()`
@@ -141,20 +131,20 @@ fn a_gate_off_softens_its_section_and_still_builds_it() {
     let ftps = value.unwrap();
     assert_eq!(ftps.port, 21);
     assert_eq!((ftps.pasv_min, ftps.pasv_max), (9, 2));
-    // the softened warning names the gate and keeps the original issue as its cause
-    let messages = chain(&*issues[0]);
-    assert!(messages[0].contains("`APP_FTPS`"), "{messages:?}");
+    // the softened warning names its gate in its text and keeps its code and value
+    assert_eq!(report[0].gate(), Some("APP_FTPS"));
     assert_eq!(
-        messages[1],
-        "`APP_FTPS_PORT`: value `nowhere` does not parse"
+        report[0].to_string(),
+        "`APP_FTPS_PORT`: value `nowhere` does not parse \
+         (ignored while `APP_FTPS` turns its section off)"
     );
 
     // every field parsed: the refine runs, and its error is softened too
     let vars = EnvVars::from([("APP_FTPS", "false"), ("APP_FTPS_PASV_MIN", "9")]);
-    let (value, issues) = Ftps::safe_parse(&vars, "APP_FTPS");
+    let (value, report) = Ftps::parse("APP_FTPS", &vars);
     assert!(value.is_some());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![issue("APP_FTPS_PASV_MIN", "invalid", Severity::Warning)]
     );
 }
@@ -164,10 +154,10 @@ fn a_gate_on_or_unset_keeps_errors() {
     for pin in [Some("true"), None] {
         let mut vars = vec![("APP_FTPS_PORT", "nowhere"), ("APP_FTPS_PASV_MIN", "9")];
         vars.extend(pin.map(|pin| ("APP_FTPS", pin)));
-        let (value, issues) = Ftps::safe_parse(&vars.into_iter().collect(), "APP_FTPS");
+        let (value, report) = Ftps::parse("APP_FTPS", &vars.into_iter().collect());
         assert!(value.is_none());
         assert_eq!(
-            summary(&issues),
+            summary(&report),
             vec![issue("APP_FTPS_PORT", "invalid", Severity::Error)],
             "pin {pin:?}"
         );
@@ -177,10 +167,10 @@ fn a_gate_on_or_unset_keeps_errors() {
 #[test]
 fn a_refine_reports_under_the_struct_prefix() {
     let vars = EnvVars::from([("APP_FTPS_PASV_MIN", "9")]);
-    let (value, issues) = Ftps::safe_parse(&vars, "APP_FTPS");
+    let (value, report) = Ftps::parse("APP_FTPS", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![issue("APP_FTPS_PASV_MIN", "invalid", Severity::Error)]
     );
 }
@@ -188,10 +178,10 @@ fn a_refine_reports_under_the_struct_prefix() {
 #[test]
 fn a_gate_that_does_not_parse_is_an_error_and_softens_nothing() {
     let vars = EnvVars::from([("APP_FTPS", "maybe"), ("APP_FTPS_PORT", "nowhere")]);
-    let (value, issues) = Ftps::safe_parse(&vars, "APP_FTPS");
+    let (value, report) = Ftps::parse("APP_FTPS", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![
             issue("APP_FTPS", "invalid", Severity::Error),
             issue("APP_FTPS_PORT", "invalid", Severity::Error),
@@ -202,11 +192,11 @@ fn a_gate_that_does_not_parse_is_an_error_and_softens_nothing() {
 fn refine_server(env: &Server, ctx: &mut RefineCtx<'_>) {
     if env.ftps.port != 21 && env.public_host.is_empty() {
         let var = ctx.var("ftps.port").unwrap();
-        ctx.push(BasicIssue::ignored(var, ctx.var("public_host").unwrap()));
+        ctx.push(Issue::ignored(var, ctx.var("public_host").unwrap()));
     }
     if env.ftps.pasv_max > env.port {
         let var = ctx.var("ftps.pasv_max").unwrap();
-        ctx.push(BasicIssue::new(var, BasicCode::Invalid, Severity::Error));
+        ctx.push(Issue::new(var, Code::Invalid, Severity::Error));
     }
 }
 
@@ -223,18 +213,18 @@ struct Server {
 #[test]
 fn an_enclosing_refine_is_softened_inside_a_gated_section() {
     let vars = EnvVars::from([("APP_FTPS", "false"), ("APP_FTPS_PASV_MAX", "9000")]);
-    let (value, issues) = Server::safe_parse(&vars, "APP");
-    assert!(value.is_some(), "{issues:?}");
+    let (value, report) = Server::parse("APP", &vars);
+    assert!(value.is_some(), "{report:?}");
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![issue("APP_FTPS_PASV_MAX", "invalid", Severity::Warning)]
     );
 
     let vars = EnvVars::from([("APP_FTPS_PASV_MAX", "9000")]);
-    let (value, issues) = Server::safe_parse(&vars, "APP");
+    let (value, report) = Server::parse("APP", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![issue("APP_FTPS_PASV_MAX", "invalid", Severity::Error)]
     );
 }
@@ -242,14 +232,14 @@ fn an_enclosing_refine_is_softened_inside_a_gated_section() {
 #[test]
 fn a_warning_alone_does_not_fail_the_parse() {
     let vars = EnvVars::from([("APP_FTPS_PORT", "2121")]);
-    let (value, issues) = Server::safe_parse(&vars, "APP");
+    let (value, report) = Server::parse("APP", &vars);
     assert!(value.is_some());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![issue("APP_FTPS_PORT", "ignored", Severity::Warning)]
     );
     assert_eq!(
-        issues[0].to_string(),
+        report[0].to_string(),
         "`APP_FTPS_PORT` has no effect while `APP_PUBLIC_HOST` is not set"
     );
 }
@@ -263,10 +253,10 @@ fn a_refine_does_not_run_on_a_struct_that_was_not_built() {
         ("APP_FTPS_PASV_MIN", "9500"),
         ("APP_FTPS_PASV_MAX", "9000"),
     ]);
-    let (value, issues) = Server::safe_parse(&vars, "APP");
+    let (value, report) = Server::parse("APP", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![
             issue("APP_PORT", "invalid", Severity::Error),
             issue("APP_FTPS_PASV_MIN", "invalid", Severity::Error),
@@ -285,10 +275,10 @@ struct BrokenDefault {
 #[test]
 fn a_default_that_does_not_parse_is_never_softened() {
     let vars = EnvVars::from([("APP", "false")]);
-    let (value, issues) = BrokenDefault::safe_parse(&vars, "APP");
+    let (value, report) = BrokenDefault::parse("APP", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![issue("APP_LIMIT", "invalid_default", Severity::Error)]
     );
 }
@@ -307,22 +297,12 @@ fn unknown_vars_are_the_namespace_names_no_field_reads() {
         ("APP_LABELS_TEAM", "core"),
         ("PATH", "/bin"),
     ]);
-    let unknown = WithMap::unknown_vars(&vars, "APP", "APP_").unwrap();
+    let unknown = WithMap::unknown_vars("APP", &vars, "APP_");
     let unknown: Vec<_> = unknown
         .iter()
-        .map(|issue| (issue.var(), issue.code(), issue.severity()))
+        .map(|issue| (issue.var(), issue.code().as_str(), issue.severity()))
         .collect();
     assert_eq!(unknown, vec![("APP_POTR", "unknown", Severity::Warning)]);
-}
-
-#[test]
-fn the_fail_fast_parse_is_unchanged() {
-    let vars = EnvVars::from([("APP_PORT", "http"), ("APP_WORKERS", "-1")]);
-    let err = App::parse_from_env_vars(&vars, "APP", None).unwrap_err();
-    assert!(matches!(
-        err,
-        EnvStructError::ParseEnvError { var_name, .. } if var_name == "APP_PORT"
-    ));
 }
 
 static REFINED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -343,16 +323,16 @@ struct Counted {
 fn a_refine_does_not_run_on_a_section_off_with_a_field_that_failed() {
     let before = REFINED.load(std::sync::atomic::Ordering::SeqCst);
     let vars = EnvVars::from([("APP", "false"), ("APP_PORT", "x")]);
-    let (value, issues) = Counted::safe_parse(&vars, "APP");
+    let (value, report) = Counted::parse("APP", &vars);
     assert!(value.is_some());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![issue("APP_PORT", "invalid", Severity::Warning)]
     );
     assert_eq!(REFINED.load(std::sync::atomic::Ordering::SeqCst), before);
 
     let vars = EnvVars::from([("APP", "false"), ("APP_PORT", "1")]);
-    let (value, _) = Counted::safe_parse(&vars, "APP");
+    let (value, _) = Counted::parse("APP", &vars);
     assert!(value.is_some());
     assert_eq!(
         REFINED.load(std::sync::atomic::Ordering::SeqCst),
@@ -377,10 +357,10 @@ struct Shared {
 #[test]
 fn a_variable_two_fields_read_is_softened_only_where_the_section_off_reads_it() {
     let vars = EnvVars::from([("APP_SEC", "false"), ("APP_SEC_PORT", "x")]);
-    let (value, issues) = Shared::safe_parse(&vars, "APP");
+    let (value, report) = Shared::parse("APP", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![
             issue("APP_SEC_PORT", "invalid", Severity::Warning),
             issue("APP_SEC_PORT", "invalid", Severity::Error),
@@ -390,8 +370,8 @@ fn a_variable_two_fields_read_is_softened_only_where_the_section_off_reads_it() 
 
 #[test]
 fn a_direct_collect_softens_only_the_section_off() {
-    // catches softening by name in `push_boxed`: the active field's error would become a warning,
-    // since nothing but `safe_parse` guarded a variable two fields read
+    // catches softening by name alone: the active field's error would become a warning, since
+    // nothing but the direct collect guarded a variable two fields read
     let vars = EnvVars::from([("APP_SEC", "false"), ("APP_SEC_PORT", "x")]);
     let mut sink = IssueSink::new();
     let value = Shared::collect_from_env_vars(&vars, "APP", None, &mut sink);
@@ -425,10 +405,10 @@ fn a_gated_section_inside_a_gated_section() {
         ("APP_INNER_PORT", "x"),
         ("APP_BYTES", "{"),
     ]);
-    let (value, issues) = Outer::safe_parse(&vars, "APP");
-    assert!(value.is_some(), "{issues:?}");
+    let (value, report) = Outer::parse("APP", &vars);
+    assert!(value.is_some(), "{report:?}");
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![
             issue("APP_LEVEL", "invalid", Severity::Warning),
             issue("APP_INNER_PORT", "invalid", Severity::Warning),
@@ -445,10 +425,10 @@ fn a_gated_section_inside_a_gated_section() {
         ("APP_INNER_PORT", "x"),
         ("APP_BYTES", "{"),
     ]);
-    let (value, issues) = Outer::safe_parse(&vars, "APP");
+    let (value, report) = Outer::parse("APP", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![
             issue("APP_LEVEL", "invalid", Severity::Error),
             issue("APP_INNER_PORT", "invalid", Severity::Warning),
@@ -478,9 +458,9 @@ fn any_gate_off_turns_the_section_off() {
             ("APP_LICENSED", licensed),
             ("APP_PORT", "x"),
         ]);
-        let (_, issues) = TwoGates::safe_parse(&vars, "APP");
+        let (_, report) = TwoGates::parse("APP", &vars);
         assert_eq!(
-            summary(&issues),
+            summary(&report),
             vec![issue("APP_PORT", "invalid", severity)],
             "{enabled} {licensed}"
         );
@@ -499,10 +479,10 @@ struct Generic<T: EnvParsePrimitive + std::fmt::Debug> {
 #[test]
 fn tuple_and_generic_structs_collect_every_issue() {
     let vars = EnvVars::from([("APP_A", "x"), ("APP_B", "y")]);
-    let (value, issues) = Pair::safe_parse(&vars, "APP");
+    let (value, report) = Pair::parse("APP", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![
             issue("APP_A", "invalid", Severity::Error),
             issue("APP_B", "invalid", Severity::Error),
@@ -510,18 +490,14 @@ fn tuple_and_generic_structs_collect_every_issue() {
     );
 
     let vars = EnvVars::from([("APP_VALUE", "x"), ("APP_OTHER", "y")]);
-    let (value, issues) = Generic::<u16>::safe_parse(&vars, "APP");
+    let (value, report) = Generic::<u16>::parse("APP", &vars);
     assert!(value.is_none());
-    assert_eq!(issues.len(), 2, "{issues:?}");
+    assert_eq!(report.len(), 2, "{report:?}");
 }
 
 fn refine_cfg(env: &Cfg, ctx: &mut RefineCtx<'_>) {
     if env.min > env.max {
-        ctx.push(BasicIssue::new(
-            "APP_MIN",
-            BasicCode::Invalid,
-            Severity::Error,
-        ));
+        ctx.push(Issue::new("APP_MIN", Code::Invalid, Severity::Error));
     }
 }
 
@@ -545,10 +521,10 @@ fn an_enclosing_refine_runs_while_a_section_below_holds_stand_ins() {
     // catches skipping the enclosing refine when a section below was built with a stand-in: the
     // unset URL of the cache switched off would drop the check of the fields that are on
     let vars = EnvVars::from([("APP_CACHE", "false"), ("APP_MIN", "9"), ("APP_MAX", "1")]);
-    let (value, issues) = Cfg::safe_parse(&vars, "APP");
+    let (value, report) = Cfg::parse("APP", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![issue("APP_MIN", "invalid", Severity::Error)]
     );
 }
@@ -569,13 +545,13 @@ struct Labelled {
 
 #[test]
 fn a_map_of_a_section_off_does_not_soften_an_active_field_under_its_prefix() {
-    // catches softening by name in `push_boxed`: the map's `APP_LABELS_*` would soften the
-    // active `APP_LABELS_LIMIT`, and the parse would return no value and no error
+    // catches softening by name alone: the map's `APP_LABELS_*` would soften the active
+    // `APP_LABELS_LIMIT`, and the parse would return no value and no error
     let vars = EnvVars::from([("APP_ENABLED", "false"), ("APP_LABELS_LIMIT", "x")]);
-    let (value, issues) = Labelled::safe_parse(&vars, "APP");
+    let (value, report) = Labelled::parse("APP", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![
             issue("APP_LABELS_LIMIT", "invalid", Severity::Warning),
             issue("APP_LABELS_LIMIT", "invalid", Severity::Error),
@@ -591,10 +567,10 @@ fn a_gate_that_does_not_parse_is_softened_while_another_gate_is_off() {
         ("APP_LICENSED", "maybe"),
         ("APP_PORT", "x"),
     ]);
-    let (value, issues) = TwoGates::safe_parse(&vars, "APP");
-    assert!(value.is_some(), "{issues:?}");
+    let (value, report) = TwoGates::parse("APP", &vars);
+    assert!(value.is_some(), "{report:?}");
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![
             issue("APP_LICENSED", "invalid", Severity::Warning),
             issue("APP_PORT", "invalid", Severity::Warning),
@@ -614,8 +590,8 @@ struct Mailer {
 fn an_unset_variable_of_a_section_off_is_not_reported() {
     // catches softening a `missing` error instead of dropping it: a warning per unset variable
     let vars = EnvVars::from([("APP", "false")]);
-    let (value, issues) = Mailer::safe_parse(&vars, "APP");
-    assert!(issues.is_empty(), "{issues:?}");
+    let (value, report) = Mailer::parse("APP", &vars);
+    assert!(report.is_empty(), "{report:?}");
     let mailer = value.unwrap();
     assert_eq!((mailer.host.as_str(), mailer.port), ("", 0));
 }
@@ -625,10 +601,10 @@ fn a_failed_field_whose_default_does_not_parse_fails_the_section_off() {
     // catches a stand-in of `Default::default()` for a field that declares a default: the default
     // would never be parsed, and the section would be built
     let vars = EnvVars::from([("APP", "false"), ("APP_LIMIT", "x")]);
-    let (value, issues) = BrokenDefault::safe_parse(&vars, "APP");
+    let (value, report) = BrokenDefault::parse("APP", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![
             issue("APP_LIMIT", "invalid", Severity::Warning),
             issue("APP_LIMIT", "invalid_default", Severity::Error),
@@ -638,11 +614,7 @@ fn a_failed_field_whose_default_does_not_parse_fails_the_section_off() {
 
 fn refine_site(env: &Site, ctx: &mut RefineCtx<'_>) {
     if env.ftps.port == 21 {
-        ctx.push(BasicIssue::new(
-            "APP_FTPS_PORT",
-            BasicCode::Invalid,
-            Severity::Error,
-        ));
+        ctx.push(Issue::new("APP_FTPS_PORT", Code::Invalid, Severity::Error));
     }
 }
 
@@ -656,10 +628,10 @@ struct Site {
 fn an_enclosing_refine_about_a_variable_of_a_section_off_is_a_warning() {
     // catches `RefineCtx::push` recording without softening by name: the error would stay one
     let vars = EnvVars::from([("APP_FTPS", "false")]);
-    let (value, issues) = Site::safe_parse(&vars, "APP");
-    assert!(value.is_some(), "{issues:?}");
+    let (value, report) = Site::parse("APP", &vars);
+    assert!(value.is_some(), "{report:?}");
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![issue("APP_FTPS_PORT", "invalid", Severity::Warning)]
     );
 }
@@ -683,28 +655,24 @@ fn a_stand_in_that_cannot_be_built_is_an_error_about_its_default() {
     // catches keeping the stand-in's own records: a false "`APP_PAIR_A` is not set"; and dropping
     // the error for a stand-in that failed with none: the section `None` with no error
     let vars = EnvVars::from([("APP", "false"), ("APP_PAIR_A", "x")]);
-    let (value, issues) = StandIn::safe_parse(&vars, "APP");
+    let (value, report) = StandIn::parse("APP", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![
             issue("APP_PAIR_A", "invalid", Severity::Warning),
             issue("APP_PAIR", "invalid_default", Severity::Error),
         ]
     );
     assert_eq!(
-        issues[1].to_string(),
+        report[1].to_string(),
         "`APP_PAIR`: default `x` does not parse"
     );
 }
 
 fn refine_limits(env: &Limits, ctx: &mut RefineCtx<'_>) {
     if env.max == 5 {
-        ctx.push(BasicIssue::new(
-            "APP_LIMITS_MAX",
-            BasicCode::Invalid,
-            Severity::Error,
-        ));
+        ctx.push(Issue::new("APP_LIMITS_MAX", Code::Invalid, Severity::Error));
     }
 }
 
@@ -729,25 +697,21 @@ fn a_stand_in_does_not_report_the_checks_run_on_its_defaults() {
     // catches recording what the stand-in recorded: its refine's error on the default `max`
     // would fail the section switched off
     let vars = EnvVars::from([("APP", "false"), ("APP_LIMITS_MAX", "x")]);
-    let (value, issues) = Throttle::safe_parse(&vars, "APP");
+    let (value, report) = Throttle::parse("APP", &vars);
     assert_eq!(
         value.map(|throttle| throttle.limits.max),
         Some(5),
-        "{issues:?}"
+        "{report:?}"
     );
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![issue("APP_LIMITS_MAX", "invalid", Severity::Warning)]
     );
 }
 
 fn refine_shared(env: &SharedChecked, ctx: &mut RefineCtx<'_>) {
     if env.dup == 9 {
-        ctx.push(BasicIssue::new(
-            "APP_SEC_PORT",
-            BasicCode::Invalid,
-            Severity::Error,
-        ));
+        ctx.push(Issue::new("APP_SEC_PORT", Code::Invalid, Severity::Error));
     }
 }
 
@@ -764,10 +728,10 @@ fn a_refine_error_about_a_variable_a_field_on_reads_too_stays_an_error() {
     // catches softening a refine's error by name alone: the section off reads `APP_SEC_PORT`, but
     // so does the field `dup`, which is on, and its value would pass with a warning
     let vars = EnvVars::from([("APP_SEC", "false"), ("APP_SEC_PORT", "9")]);
-    let (value, issues) = SharedChecked::safe_parse(&vars, "APP");
+    let (value, report) = SharedChecked::parse("APP", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![issue("APP_SEC_PORT", "invalid", Severity::Error)]
     );
 }
@@ -775,9 +739,8 @@ fn a_refine_error_about_a_variable_a_field_on_reads_too_stays_an_error() {
 #[test]
 fn a_repeat_is_dropped_and_a_different_error_of_the_same_variable_kept() {
     // catches telling repeats by variable and code alone: the default `2` would be dropped too
-    let default = |value: &str| {
-        BasicIssue::new("APP_N", BasicCode::InvalidDefault, Severity::Error).with_value(value)
-    };
+    let default =
+        |value: &str| Issue::new("APP_N", Code::InvalidDefault, Severity::Error).with_value(value);
     let mut sink = IssueSink::new();
     let earlier = sink.mark();
     sink.push(default("1"));
@@ -795,52 +758,11 @@ fn a_repeat_is_dropped_and_a_different_error_of_the_same_variable_kept() {
     );
 }
 
-/// A type written by hand whose variables cannot be listed.
-#[derive(Debug, Default)]
-struct Unlisted;
-
-impl EnvParseNested for Unlisted {
-    fn parse_from_env_var(
-        _var_name: impl AsRef<str>,
-        _default: Option<&str>,
-    ) -> Result<Self, EnvStructError> {
-        Ok(Unlisted)
-    }
-
-    fn get_env_entries(
-        prefix: impl AsRef<str>,
-        _default: Option<&str>,
-    ) -> Result<Vec<EnvEntry>, EnvStructError> {
-        Err(EnvStructError::InvalidKeyFormat(prefix.as_ref().to_owned()))
-    }
-}
-
-#[derive(EnvStruct, Debug)]
-struct WithUnlisted {
-    #[env(flatten, gate)]
-    pin: Option<bool>,
-    unlisted: Unlisted,
-}
-
-#[test]
-fn an_error_listing_the_variables_of_a_section_off_stays_an_error() {
-    // catches recording the listing's error before the switch-off, which softened it; the parse
-    // is called directly, since `safe_parse` lists the variables itself first
-    let vars = EnvVars::from([("APP", "false")]);
-    let mut sink = IssueSink::new();
-    let value = WithUnlisted::collect_from_env_vars(&vars, "APP", None, &mut sink);
-    assert!(value.is_some());
-    assert_eq!(
-        summary(sink.issues()),
-        vec![issue("APP_UNLISTED", "invalid_key", Severity::Error)]
-    );
-}
-
 fn refine_limit(env: &LabelledChecked, ctx: &mut RefineCtx<'_>) {
     if env.labels_limit == 7 {
-        ctx.push(BasicIssue::new(
+        ctx.push(Issue::new(
             "APP_LABELS_LIMIT",
-            BasicCode::Invalid,
+            Code::Invalid,
             Severity::Error,
         ));
     }
@@ -859,10 +781,10 @@ fn a_refine_error_about_a_variable_a_map_off_reads_too_stays_an_error() {
     // catches telling the variables two fields read by their exact names: the map's
     // `APP_LABELS_*` and the field `labels_limit`, which is on, both read `APP_LABELS_LIMIT`
     let vars = EnvVars::from([("APP_ENABLED", "false"), ("APP_LABELS_LIMIT", "7")]);
-    let (value, issues) = LabelledChecked::safe_parse(&vars, "APP");
+    let (value, report) = LabelledChecked::parse("APP", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![issue("APP_LABELS_LIMIT", "invalid", Severity::Error)]
     );
 }
@@ -881,10 +803,10 @@ fn a_map_reports_every_entry_that_does_not_parse_in_name_order() {
         ("APP_PORTS_OK", "21"),
         ("APP_PORTS_A", "x"),
     ]);
-    let (value, issues) = Ports::safe_parse(&vars, "APP");
+    let (value, report) = Ports::parse("APP", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![
             issue("APP_PORTS_A", "invalid", Severity::Error),
             issue("APP_PORTS_B", "invalid", Severity::Error),
@@ -911,10 +833,10 @@ fn a_map_on_that_reads_a_variable_of_a_section_off_keeps_its_error() {
     // catches softening by variable name: the map's error about `APP_S3_PORT` would become a
     // warning, and the parse would return no value and no error
     let vars = EnvVars::from([("APP_S3_ENABLED", "false"), ("APP_S3_PORT", "x")]);
-    let (value, issues) = Flagged::safe_parse(&vars, "APP");
+    let (value, report) = Flagged::parse("APP", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![
             issue("APP_S3_PORT", "invalid", Severity::Warning),
             issue("APP_S3_PORT", "invalid", Severity::Error),
@@ -925,7 +847,7 @@ fn a_map_on_that_reads_a_variable_of_a_section_off_keeps_its_error() {
 fn refine_tags(env: &TagsRoot, ctx: &mut RefineCtx<'_>) {
     if env.s.tags_max > env.cap {
         let var = ctx.var("s.tags_max").unwrap();
-        ctx.push(BasicIssue::new(var, BasicCode::Invalid, Severity::Error));
+        ctx.push(Issue::new(var, Code::Invalid, Severity::Error));
     }
 }
 
@@ -952,19 +874,19 @@ fn a_refine_error_about_a_variable_only_sections_off_read_is_a_warning() {
     // on: `APP_S_TAGS_MAX` is read by the map and the field of one section off, both switched off,
     // and the error stayed one
     let vars = EnvVars::from([("APP_S_ENABLED", "false")]);
-    let (value, issues) = TagsRoot::safe_parse(&vars, "APP");
-    assert!(value.is_some(), "{issues:?}");
+    let (value, report) = TagsRoot::parse("APP", &vars);
+    assert!(value.is_some(), "{report:?}");
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![issue("APP_S_TAGS_MAX", "invalid", Severity::Warning)]
     );
 }
 
 fn refine_prefix(_: &Prefixed, ctx: &mut RefineCtx<'_>) {
     let map = ctx.var("s.labels").unwrap();
-    ctx.push(BasicIssue::new(map, BasicCode::Invalid, Severity::Error));
+    ctx.push(Issue::new(map, Code::Invalid, Severity::Error));
     let nested = ctx.var("s.nested").unwrap();
-    ctx.push(BasicIssue::new(nested, BasicCode::Invalid, Severity::Error));
+    ctx.push(Issue::new(nested, Code::Invalid, Severity::Error));
 }
 
 #[derive(EnvStruct, Debug, Default)]
@@ -992,10 +914,10 @@ fn a_refine_error_naming_a_map_or_a_struct_of_a_section_off_is_a_warning() {
     // catches: matching the remembered names with `reads` only: no remembered name reads the map's
     // or the nested struct's prefix `RefineCtx::var` gives, so both errors stayed errors
     let vars = EnvVars::from([("APP_S_ENABLED", "false")]);
-    let (value, issues) = Prefixed::safe_parse(&vars, "APP");
-    assert!(value.is_some(), "{issues:?}");
+    let (value, report) = Prefixed::parse("APP", &vars);
+    assert!(value.is_some(), "{report:?}");
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![
             issue("APP_S_LABELS", "invalid", Severity::Warning),
             issue("APP_S_NESTED", "invalid", Severity::Warning),
@@ -1005,7 +927,7 @@ fn a_refine_error_naming_a_map_or_a_struct_of_a_section_off_is_a_warning() {
 
 fn refine_prefix_on(_: &PrefixOn, ctx: &mut RefineCtx<'_>) {
     let var = ctx.var("s.labels").unwrap();
-    ctx.push(BasicIssue::new(var, BasicCode::Invalid, Severity::Error));
+    ctx.push(Issue::new(var, Code::Invalid, Severity::Error));
 }
 
 #[derive(EnvStruct, Debug)]
@@ -1021,18 +943,18 @@ fn a_prefix_a_field_on_reads_under_stays_an_error() {
     // catches: softening a prefix because the map under it is switched off, while a field still on
     // reads a name under that prefix: `APP_S_LABELS_LIMIT` is read by `limit`, which is on
     let vars = EnvVars::from([("APP_S_ENABLED", "false")]);
-    let (value, issues) = PrefixOn::safe_parse(&vars, "APP");
+    let (value, report) = PrefixOn::parse("APP", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![issue("APP_S_LABELS", "invalid", Severity::Error)]
     );
 }
 
 fn refine_nest(_: &Nest, ctx: &mut RefineCtx<'_>) {
-    ctx.push(BasicIssue::new(
+    ctx.push(Issue::new(
         "APP_O_INNER_PORT",
-        BasicCode::Invalid,
+        Code::Invalid,
         Severity::Error,
     ));
 }
@@ -1066,10 +988,10 @@ fn a_section_off_inside_a_section_off_is_remembered_once() {
     // section's entry, so the name was remembered twice and outweighed the field still on reading
     // it, softening an error that stays one
     let vars = EnvVars::from([("APP_O_ON", "false"), ("APP_O_INNER_ON", "false")]);
-    let (value, issues) = Nest::safe_parse(&vars, "APP");
+    let (value, report) = Nest::parse("APP", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![issue("APP_O_INNER_PORT", "invalid", Severity::Error)]
     );
 }
@@ -1085,7 +1007,7 @@ struct RootSection {
 fn refine_root(_: &RootPrefix, ctx: &mut RefineCtx<'_>) {
     // the flattened section at the root reads under the empty prefix
     let var = ctx.var("sec").unwrap();
-    ctx.push(BasicIssue::new(var, BasicCode::Invalid, Severity::Error));
+    ctx.push(Issue::new(var, Code::Invalid, Severity::Error));
 }
 
 #[derive(EnvStruct, Debug)]
@@ -1102,23 +1024,23 @@ fn an_error_about_the_root_prefix_a_field_on_reads_under_stays_an_error() {
     // catches: an empty prefix covering no name but the root map's `*`: the map is off, so the
     // error was softened although `PORT` and the gate `SEC_ON`, both on, read under it
     let vars = EnvVars::from([("SEC_ON", "false"), ("PORT", "7")]);
-    let (value, issues) = RootPrefix::safe_parse(&vars, "");
-    assert!(value.is_none(), "{issues:?}");
+    let (value, report) = RootPrefix::parse("", &vars);
+    assert!(value.is_none(), "{report:?}");
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![issue("", "invalid", Severity::Error)]
     );
 }
 
-// catches: `BasicCode::Rejected` falling into another code's text
+// catches: `Code::Rejected` falling into another code's text
 #[test]
 fn a_rejected_value_reads_as_refused_not_unparsed() {
-    let issue = BasicIssue::new("APP_X", BasicCode::Rejected, Severity::Error).with_value("7");
-    assert_eq!(issue.code(), "rejected");
+    let issue = Issue::new("APP_X", Code::Rejected, Severity::Error).with_value("7");
+    assert_eq!(issue.code().as_str(), "rejected");
     assert_eq!(issue.to_string(), "`APP_X`: value `7` is rejected");
 
-    let issue = BasicIssue::new("APP_X", BasicCode::Rejected, Severity::Error);
-    assert_eq!(issue.code(), "rejected");
+    let issue = Issue::new("APP_X", Code::Rejected, Severity::Error);
+    assert_eq!(issue.code().as_str(), "rejected");
     assert_eq!(issue.to_string(), "`APP_X` is rejected");
 }
 
@@ -1134,7 +1056,7 @@ struct Mail {
 
 fn refine_mail_section(_: &MailRoot, ctx: &mut RefineCtx<'_>) {
     let var = ctx.var("mail").unwrap();
-    ctx.push(BasicIssue::new(var, BasicCode::Rejected, Severity::Error));
+    ctx.push(Issue::new(var, Code::Rejected, Severity::Error));
 }
 
 #[derive(EnvStruct, Debug)]
@@ -1148,10 +1070,10 @@ fn a_refine_error_about_the_prefix_of_a_section_off_is_a_warning() {
     // catches: counting the switch of a section off as a field still on: every error about the
     // section's own prefix stayed an error, since the switch lies under it
     let vars = EnvVars::from([("APP_MAIL_ENABLED", "false")]);
-    let (value, issues) = MailRoot::safe_parse(&vars, "APP");
-    assert!(value.is_some(), "{issues:?}");
+    let (value, report) = MailRoot::parse("APP", &vars);
+    assert!(value.is_some(), "{report:?}");
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![issue("APP_MAIL", "rejected", Severity::Warning)]
     );
 }
@@ -1160,17 +1082,17 @@ fn a_refine_error_about_the_prefix_of_a_section_off_is_a_warning() {
 fn a_refine_error_about_the_prefix_of_a_section_on_stays_an_error() {
     // catches: remembering the switches of a section that is on
     let vars = EnvVars::from([("APP_MAIL_ENABLED", "true")]);
-    let (value, issues) = MailRoot::safe_parse(&vars, "APP");
+    let (value, report) = MailRoot::parse("APP", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![issue("APP_MAIL", "rejected", Severity::Error)]
     );
 }
 
 fn refine_mail_switch(_: &MailSwitch, ctx: &mut RefineCtx<'_>) {
     let var = ctx.var("mail.enabled").unwrap();
-    ctx.push(BasicIssue::new(var, BasicCode::Rejected, Severity::Error));
+    ctx.push(Issue::new(var, Code::Rejected, Severity::Error));
 }
 
 #[derive(EnvStruct, Debug)]
@@ -1184,10 +1106,10 @@ fn a_refine_error_about_the_switch_of_a_section_off_stays_an_error() {
     // catches: letting a switch stand off for an error about its own variable, which was read and
     // turned the section off
     let vars = EnvVars::from([("APP_MAIL_ENABLED", "false")]);
-    let (value, issues) = MailSwitch::safe_parse(&vars, "APP");
+    let (value, report) = MailSwitch::parse("APP", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![issue("APP_MAIL_ENABLED", "rejected", Severity::Error)]
     );
 }
@@ -1215,7 +1137,7 @@ struct Pinned {
 
 fn refine_pinned(_: &PinnedRoot, ctx: &mut RefineCtx<'_>) {
     let var = ctx.var("pinned").unwrap();
-    ctx.push(BasicIssue::new(var, BasicCode::Rejected, Severity::Error));
+    ctx.push(Issue::new(var, Code::Rejected, Severity::Error));
 }
 
 #[derive(EnvStruct, Debug)]
@@ -1229,10 +1151,10 @@ fn an_error_about_the_prefix_a_flattened_switch_reads_stays_an_error() {
     // catches: softening an error about a flattened switch: its variable is the section's prefix,
     // so the error names the switch itself, which was read and turned the section off
     let vars = EnvVars::from([("APP_PINNED", "false")]);
-    let (value, issues) = PinnedRoot::safe_parse(&vars, "APP");
+    let (value, report) = PinnedRoot::parse("APP", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![issue("APP_PINNED", "rejected", Severity::Error)]
     );
 }
@@ -1277,7 +1199,7 @@ fn refine_relay(_: &RelayRoot, ctx: &mut RefineCtx<'_>) {
         "relay.spool.enabled",
     ] {
         let var = ctx.var(field).unwrap();
-        ctx.push(BasicIssue::new(var, BasicCode::Rejected, Severity::Error));
+        ctx.push(Issue::new(var, Code::Rejected, Severity::Error));
     }
 }
 
@@ -1295,9 +1217,9 @@ fn an_inner_section_off_inside_one_on_softens_only_its_own_prefix() {
         ("APP_RELAY_ENABLED", "true"),
         ("APP_RELAY_SPOOL_ENABLED", "false"),
     ]);
-    let (_, issues) = RelayRoot::safe_parse(&vars, "APP");
+    let (_, report) = RelayRoot::parse("APP", &vars);
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![
             issue("APP_RELAY", "rejected", Severity::Error),
             issue("APP_RELAY_ENABLED", "rejected", Severity::Error),
@@ -1315,10 +1237,10 @@ fn a_section_off_switches_off_the_switch_of_a_section_inside_it() {
         ("APP_RELAY_ENABLED", "false"),
         ("APP_RELAY_SPOOL_ENABLED", "false"),
     ]);
-    let (value, issues) = RelayRoot::safe_parse(&vars, "APP");
+    let (value, report) = RelayRoot::parse("APP", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![
             issue("APP_RELAY", "rejected", Severity::Warning),
             issue("APP_RELAY_ENABLED", "rejected", Severity::Error),
@@ -1337,7 +1259,7 @@ struct SwitchReader {
 fn refine_watched(_: &Watched, ctx: &mut RefineCtx<'_>) {
     for field in ["mail", "mail.enabled"] {
         let var = ctx.var(field).unwrap();
-        ctx.push(BasicIssue::new(var, BasicCode::Rejected, Severity::Error));
+        ctx.push(Issue::new(var, Code::Rejected, Severity::Error));
     }
 }
 
@@ -1354,10 +1276,10 @@ fn a_switch_another_field_still_on_reads_keeps_the_prefix_an_error() {
     // catches: softening by the switched-off section alone, while a field outside it, still on,
     // reads the switch's variable under the same prefix
     let vars = EnvVars::from([("APP_MAIL_ENABLED", "false")]);
-    let (value, issues) = Watched::safe_parse(&vars, "APP");
+    let (value, report) = Watched::parse("APP", &vars);
     assert!(value.is_none());
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![
             issue("APP_MAIL", "rejected", Severity::Error),
             issue("APP_MAIL_ENABLED", "rejected", Severity::Error),
@@ -1382,13 +1304,13 @@ fn a_json_field_without_a_default_stands_in_a_section_off() {
     // catches: `EnvJson` without `Default`, which a field of a gated section with no declared
     // default needs for its stand-in; this test then does not compile
     let vars = EnvVars::from([("APP_QUOTA_ENABLED", "false"), ("APP_QUOTA_LIMITS", "[x]")]);
-    let (value, issues) = QuotaRoot::safe_parse(&vars, "APP");
+    let (value, report) = QuotaRoot::parse("APP", &vars);
     assert_eq!(
         value.map(|root| root.quota.limits),
         Some(EnvJson::default())
     );
     assert_eq!(
-        summary(&issues),
+        summary(&report),
         vec![issue("APP_QUOTA_LIMITS", "invalid", Severity::Warning)]
     );
 }
