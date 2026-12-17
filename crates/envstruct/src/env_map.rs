@@ -34,10 +34,14 @@ impl<K, V> std::ops::DerefMut for EnvMap<K, V> {
     }
 }
 
-/// One entry as `read_entries` builds it: the variable it came from beside its parsed key and
-/// value, or the error that stopped it. The name is kept because a key two variables give is
-/// reported by both of their names.
-type ReadEntry<K, V> = (String, Result<(K, V), EnvStructError>);
+/// One variable of the map as `read_entries` reads it: its name, kept because a key two variables
+/// give is reported by both of their names, and its parsed key with its value, or the error that
+/// stopped the key. The value is read apart from the key, so a key given twice is found even when
+/// one of the two values does not parse.
+struct ReadEntry<K, V> {
+    name: String,
+    parsed: Result<(K, Result<V, EnvStructError>), EnvStructError>,
+}
 
 impl<K, V> EnvMap<K, V>
 where
@@ -77,72 +81,72 @@ where
             })
             .collect();
         names.sort_by(|(a, _), (b, _)| a.cmp(b));
-        // the variable kept beside its entry, since a key two variables give is reported by both
-        // of their names
-        let mut entries: Vec<ReadEntry<K, V>> = names
+        let entries: Vec<ReadEntry<K, V>> = names
             .into_iter()
-            .map(|(name, entry)| match entry {
-                Ok((var_name, key)) => (name, Self::parse_entry(vars, &var_name, key, default)),
-                Err(err) => (name, Err(err)),
+            .map(|(name, entry)| {
+                let parsed = match entry {
+                    Ok((var_name, key)) => Self::parse_entry(vars, &var_name, key, default),
+                    Err(err) => Err(err),
+                };
+                ReadEntry { name, parsed }
             })
             .collect();
-        mark_duplicate_keys(&mut entries);
-        entries.into_iter().map(|(_, entry)| entry).collect()
+        let duplicates = duplicate_keys(&entries);
+        // a key given twice is reported in place of the later variable's value
+        entries
+            .into_iter()
+            .zip(duplicates)
+            .map(|(entry, duplicate)| match (entry.parsed, duplicate) {
+                (Err(err), _) | (Ok(_), Some(err)) => Err(err),
+                (Ok((key, value)), None) => value.map(|value| (key, value)),
+            })
+            .collect()
     }
 
-    /// One entry of the map: its key and its value, both read from the variable `var_name`.
+    /// One entry of the map: its key, and the value of the variable `var_name`, read once the key
+    /// parsed.
     fn parse_entry(
         vars: &EnvVars,
         var_name: &str,
         key: String,
         default: Option<&str>,
-    ) -> Result<(K, V), EnvStructError> {
+    ) -> Result<(K, Result<V, EnvStructError>), EnvStructError> {
         let key =
             K::from_str(&key).map_err(|_| EnvStructError::InvalidKeyFormat(var_name.to_owned()))?;
-        let value = V::parse_from_env_vars(vars, var_name, default)?;
+        let value = V::parse_from_env_vars(vars, var_name, default);
         Ok((key, value))
     }
 }
 
-/// Makes every entry whose key an earlier entry already gives an
-/// [`EnvStructError::DuplicateKey`] naming both variables: the map would keep one value and lose
-/// the other. `entries` are in name order, so the earlier variable found is the earliest one.
+/// For each entry, the [`EnvStructError::DuplicateKey`] naming it and the earliest variable that
+/// gives the same key, if one does: the map would keep one value and lose the other. `entries` are
+/// in name order. A key is compared whether or not its value parsed.
 ///
 /// `K` has nothing but `Eq` to compare by, so each key is met with the keys before it: the
 /// variables under one prefix are a handful, not thousands.
-fn mark_duplicate_keys<K, V>(entries: &mut [ReadEntry<K, V>])
+fn duplicate_keys<K, V>(entries: &[ReadEntry<K, V>]) -> Vec<Option<EnvStructError>>
 where
     K: std::cmp::Eq,
 {
-    let duplicates: Vec<Option<EnvStructError>> = entries
+    entries
         .iter()
         .enumerate()
-        .map(|(index, (name, entry))| {
-            let Ok((key, _value)) = entry else {
+        .map(|(index, entry)| {
+            let Ok((key, _)) = &entry.parsed else {
                 return None;
             };
-            let first = entries
-                .iter()
-                .take(index)
-                .find_map(|(earlier_name, earlier_entry)| {
-                    let Ok((earlier_key, _value)) = earlier_entry else {
-                        return None;
-                    };
-                    (earlier_key == key).then(|| earlier_name.clone())
-                });
+            let first = entries.iter().take(index).find_map(|earlier| {
+                let Ok((earlier_key, _)) = &earlier.parsed else {
+                    return None;
+                };
+                (earlier_key == key).then(|| earlier.name.clone())
+            });
             first.map(|first| EnvStructError::DuplicateKey {
-                var_name: name.clone(),
+                var_name: entry.name.clone(),
                 first,
             })
         })
-        .collect();
-    // the replacements are computed first, so a third variable naming the same key still names
-    // the earliest one
-    for ((_, entry), duplicate) in entries.iter_mut().zip(duplicates) {
-        if let Some(err) = duplicate {
-            *entry = Err(err);
-        }
-    }
+        .collect()
 }
 
 impl<K, V> EnvParseNested for EnvMap<K, V>

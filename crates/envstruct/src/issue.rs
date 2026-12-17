@@ -282,6 +282,11 @@ impl std::fmt::Display for Hidden {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let var = &self.var;
         let code = self.code.as_str();
+        // the word of a code that holds a name; a `Hidden` issue keeps only the word, so its text
+        // cannot name the earlier variable
+        let duplicate_key = BasicCode::DuplicateKey {
+            first: String::new(),
+        };
         if code == BasicCode::Missing.as_str() {
             write!(f, "`{var}` is not set")
         } else if code == BasicCode::Invalid.as_str() && self.had_value {
@@ -296,10 +301,7 @@ impl std::fmt::Display for Hidden {
             write!(f, "`{var}`: value `{SECRET_VALUE}` is rejected")
         } else if code == BasicCode::Rejected.as_str() {
             write!(f, "`{var}` is rejected")
-        } else if code == "duplicate_key" {
-            // the word of `BasicCode::DuplicateKey`, which holds the other variable's name and so
-            // has no value to ask for it; a `Hidden` issue keeps only the code, so its text cannot
-            // name the earlier variable and stays generic
+        } else if code == duplicate_key.as_str() {
             write!(f, "`{var}` gives the same key as another variable")
         } else if code == BasicCode::NotUnicode.as_str() {
             write!(f, "`{var}` is not valid unicode")

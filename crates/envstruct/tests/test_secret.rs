@@ -555,3 +555,33 @@ fn a_rejected_secret_value_is_hidden() {
         assert!(!text.contains("SECRET-"), "{text}");
     }
 }
+
+fn refine_refused_bare(_: &RefusedBare, ctx: &mut RefineCtx<'_>) {
+    ctx.push(BasicIssue::new(
+        ctx.var("key").unwrap(),
+        BasicCode::Rejected,
+        Severity::Error,
+    ));
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = refine_refused_bare)]
+struct RefusedBare {
+    key: String,
+}
+
+#[derive(EnvStruct, Debug)]
+struct RefusingBare {
+    #[env(secret)]
+    refused: RefusedBare,
+}
+
+// catches: a `rejected` issue with no value inside a secret field falling back to the generic
+// hidden text
+#[test]
+fn a_rejected_secret_without_a_value_has_the_library_text() {
+    let vars = EnvVars::from([("APP_REFUSED_KEY", "SECRET-16")]);
+    let (_, issues) = RefusingBare::safe_parse(&vars, "APP");
+    let texts: Vec<_> = issues.iter().map(ToString::to_string).collect();
+    assert_eq!(texts, ["`APP_REFUSED_KEY` is rejected"]);
+}
