@@ -233,9 +233,8 @@ impl ToTokens for EnvStructInputReceiver {
 /// Generates `collect_from_env_vars`: the gates are parsed first and decide whether the section is
 /// off; every other field is parsed with its issues recorded; the struct is built when every field
 /// parsed, or, while the section is off, with a stand-in for a field that failed: its declared
-/// default, else `Default::default()`; `refine` runs when every field parsed and no section below
-/// was built with a stand-in. A section off is then switched off in the sink: everything recorded
-/// since its parse started.
+/// default, else `Default::default()`; `refine` runs when every field of its own parsed. A section
+/// off is then switched off in the sink: everything recorded since its parse started.
 fn collect_fn(
     fields: &ast::Fields<EnvStructFieldReceiver>,
     refine: Option<&syn::Path>,
@@ -252,39 +251,47 @@ fn collect_fn(
         .enumerate()
         .filter(|(_, field)| !field.skip)
         .collect();
-    // The parse of `field` from the variables `vars`, an `Option` of the type it reads; the field's
-    // own parse and the parse of its declared default share it.
-    let parse_expr = |field: &EnvStructFieldReceiver, vars: proc_macro2::TokenStream| {
-        let var_default = field.default_expr();
-        let var_name_expr = field.var_name_expr();
-        let parse = match &field.with {
-            Some(with) => quote_spanned! {with.span() =>
-                ::envstruct::collected(#with::parse_from_env_vars(#vars, #var_name_expr, #var_default), sink)
-            },
-            None => {
-                let field_type = field.type_expr();
-                quote_spanned! {field.ty.span() =>
-                    #field_type::collect_from_env_vars(#vars, #var_name_expr, #var_default, sink)
-                }
-            }
-        };
+    // `body` run as a `#[env(secret)]` field's parse: whatever it records into `sink` is hidden.
+    let secretly = |field: &EnvStructFieldReceiver,
+                    sink: &proc_macro2::TokenStream,
+                    body: proc_macro2::TokenStream| {
         if field.secret {
             quote! {
                 {
-                    sink.enter_secret();
-                    let __envstruct_value = #parse;
-                    sink.leave_secret();
+                    #sink.enter_secret();
+                    let __envstruct_value = #body;
+                    #sink.leave_secret();
                     __envstruct_value
                 }
             }
         } else {
-            parse
+            body
         }
+    };
+    // The parse of `field` from the variables `vars` into the sink `sink`, an `Option` of the type
+    // it reads; the field's own parse and the stand-in of its declared default share it.
+    let parse_expr = |field: &EnvStructFieldReceiver,
+                      vars: proc_macro2::TokenStream,
+                      sink: proc_macro2::TokenStream| {
+        let var_default = field.default_expr();
+        let var_name_expr = field.var_name_expr();
+        let parse = match &field.with {
+            Some(with) => quote_spanned! {with.span() =>
+                ::envstruct::collected(#with::parse_from_env_vars(#vars, #var_name_expr, #var_default), #sink)
+            },
+            None => {
+                let field_type = field.type_expr();
+                quote_spanned! {field.ty.span() =>
+                    #field_type::collect_from_env_vars(#vars, #var_name_expr, #var_default, #sink)
+                }
+            }
+        };
+        secretly(field, &sink, parse)
     };
     let parse_stmt = |index: usize, field: &EnvStructFieldReceiver| {
         let local = local(index);
         let ty = &field.ty;
-        let parse = parse_expr(field, quote!(vars));
+        let parse = parse_expr(field, quote!(vars), quote!(sink));
         quote_spanned! {field.ty.span() =>
             let #local: ::core::option::Option<#ty> = #parse.map(::core::convert::Into::into);
         }
@@ -328,8 +335,8 @@ fn collect_fn(
     };
 
     let gates: Vec<_> = parsed.iter().filter(|(_, field)| field.gate).collect();
-    let (off_stmts, this, defaulted, switch_off_failed, switch_off_parsed) = if gates.is_empty() {
-        (quote! {}, built, quote! {}, quote! {}, quote! {})
+    let (off_stmts, this, switch_off_failed, switch_off_parsed) = if gates.is_empty() {
+        (quote! {}, built, quote! {}, quote! {})
     } else {
         let gate_checks: Vec<_> = gates
             .iter()
@@ -351,17 +358,43 @@ fn collect_fn(
             let mut __envstruct_off: ::core::option::Option<::std::string::String> = ::core::option::Option::None;
             #( #gate_checks )*
         };
-        // A field that failed takes its declared default, parsed with no variable set so that a
-        // default that does not parse is recorded, else its type's default.
+        // A field that failed takes its declared default, else its type's default. The default is
+        // parsed with no variable set into a sink of its own: of what that records, only a default
+        // that does not parse is about the program; the rest is about variables nobody set and
+        // checks run on defaults.
         let stand_ins: Vec<_> = parsed
             .iter()
             .map(|(index, field)| {
                 let local = local(*index);
                 let ty = &field.ty;
                 let stand_in = if field.default.is_some() {
-                    let parse = parse_expr(field, quote!(&__envstruct_no_vars));
+                    let parse = parse_expr(
+                        field,
+                        quote!(&__envstruct_no_vars),
+                        quote!((&mut __envstruct_stand_in)),
+                    );
+                    let var_name_expr = field.var_name_expr();
+                    let var_default = field.default_expr();
+                    let keep = secretly(
+                        field,
+                        &quote!(sink),
+                        quote! {
+                            sink.keep_stand_in(
+                                __envstruct_stand_in,
+                                ::core::convert::AsRef::<str>::as_ref(&#var_name_expr),
+                                #var_default,
+                                __envstruct_value.is_some(),
+                            )
+                        },
+                    );
                     quote_spanned! {field.ty.span() =>
-                        #parse.map(::core::convert::Into::into)
+                        {
+                            let mut __envstruct_stand_in = ::envstruct::IssueSink::new();
+                            let __envstruct_value: ::core::option::Option<#ty> =
+                                #parse.map(::core::convert::Into::into);
+                            #keep;
+                            __envstruct_value
+                        }
                     }
                 } else {
                     quote_spanned! {field.ty.span() =>
@@ -391,11 +424,6 @@ fn collect_fn(
                 #built
             }
         };
-        let defaulted = quote! {
-            if __envstruct_off.is_some() && !__envstruct_parsed {
-                sink.mark_defaulted();
-            }
-        };
         // Switches off what the section recorded since its mark. A section with a field that failed
         // is switched off before its stand-ins are built, so a stand-in that cannot be
         // built stays an error; one that parsed, after its `refine`, which then ran. An
@@ -420,17 +448,18 @@ fn collect_fn(
         (
             off_stmts,
             this,
-            defaulted,
             switch_off(quote!(!__envstruct_parsed)),
             switch_off(quote!(__envstruct_parsed)),
         )
     };
 
-    // On a section switched off the struct is built even with a field that failed, and a section
-    // below may have been; the check judges only parsed values, so it runs only without either.
+    // On a section switched off the struct is built even with a field that failed; the check judges
+    // its own fields' parsed values, so it runs only when each parsed. A section below that is off
+    // may hold stand-ins: the check still runs, since skipping it would drop its checks of the
+    // fields that are on without a word.
     let refine_call = refine.map(|refine| {
         quote_spanned! {refine.span() =>
-            if let (true, ::core::option::Option::Some(__envstruct_value)) = (__envstruct_complete, &__envstruct_this) {
+            if let (true, ::core::option::Option::Some(__envstruct_value)) = (__envstruct_parsed, &__envstruct_this) {
                 #refine(__envstruct_value, &mut ::envstruct::RefineCtx::new(__envstruct_prefix, sink));
             }
         }
@@ -450,10 +479,8 @@ fn collect_fn(
             #off_stmts
             #( #field_stmts )*
             let __envstruct_parsed = true #( && #locals.is_some() )*;
-            let __envstruct_complete = __envstruct_parsed && !sink.defaulted_since(__envstruct_mark);
             #switch_off_failed
             let __envstruct_this: ::core::option::Option<Self> = #this;
-            #defaulted
             #refine_call
             #switch_off_parsed
             __envstruct_this
