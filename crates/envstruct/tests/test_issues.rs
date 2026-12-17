@@ -835,3 +835,34 @@ fn an_error_listing_the_variables_of_a_section_off_stays_an_error() {
         vec![issue("APP_UNLISTED", "invalid_key", Severity::Error)]
     );
 }
+
+fn refine_limit(env: &LabelledChecked, ctx: &mut RefineCtx<'_>) {
+    if env.labels_limit == 7 {
+        ctx.push(BasicIssue::new(
+            "APP_LABELS_LIMIT",
+            BasicCode::Invalid,
+            Severity::Error,
+        ));
+    }
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = refine_limit)]
+struct LabelledChecked {
+    #[env(flatten)]
+    section: Labels,
+    labels_limit: u16,
+}
+
+#[test]
+fn a_refine_error_about_a_variable_a_map_off_reads_too_stays_an_error() {
+    // catches telling the variables two fields read by their exact names: the map's
+    // `APP_LABELS_*` and the field `labels_limit`, which is on, both read `APP_LABELS_LIMIT`
+    let vars = EnvVars::from([("APP_ENABLED", "false"), ("APP_LABELS_LIMIT", "7")]);
+    let (value, issues) = LabelledChecked::safe_parse(&vars, "APP");
+    assert!(value.is_none());
+    assert_eq!(
+        summary(&issues),
+        vec![issue("APP_LABELS_LIMIT", "invalid", Severity::Error)]
+    );
+}

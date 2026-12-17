@@ -16,7 +16,8 @@
 //! - `#[env(refine = path)]` on a struct: a check across its fields, run once each of its own
 //!   fields parsed, that reports through a [`RefineCtx`]. A section below that is off may hold
 //!   stand-ins, so a check that reads one looks at its switch. An error the check records about a
-//!   variable that only sections switched off read becomes a warning.
+//!   variable of a section switched off becomes a warning, unless, under `safe_parse`, another
+//!   field reads that variable too.
 
 use crate::*;
 
@@ -401,9 +402,10 @@ pub struct IssueSink {
     issues: Issues,
     /// The variables of the sections switched off so far, for a `refine` of an enclosing struct.
     inactive: Vec<Inactive>,
-    /// The variables two or more fields read, listed by `safe_parse`: an error a `refine` records
-    /// about one is never softened, since a field still on may read it.
-    shared: Vec<String>,
+    /// The variables every field reads, a map's `PREFIX_*` included, listed by `safe_parse`: an
+    /// error a `refine` records about a variable two of them read is never softened, since a field
+    /// still on may read it.
+    listed: Vec<String>,
     /// How many `#[env(secret)]` fields enclose the one being parsed: while any does, an error
     /// recorded hides its value.
     secret: usize,
@@ -483,7 +485,7 @@ impl IssueSink {
         let issue = self.hidden(issue);
         let softens = issue.severity() == Severity::Error
             && !is_invalid_default(&*issue)
-            && !self.shared.iter().any(|name| reads(name, issue.var()));
+            && self.readers(issue.var()) < 2;
         let gate = self
             .inactive
             .iter()
@@ -493,6 +495,11 @@ impl IssueSink {
             Some(gate) => self.issues.push(Box::new(Softened { inner: issue, gate })),
             None => self.issues.push(issue),
         }
+    }
+
+    /// How many of the variables `safe_parse` listed read `var`.
+    fn readers(&self, var: &str) -> usize {
+        self.listed.iter().filter(|name| reads(name, var)).count()
     }
 
     /// Starts the parse of a `#[env(secret)]` field. Called by the derive.
@@ -658,14 +665,7 @@ pub trait EnvStructIssues: EnvParseNested {
         let entries = Self::get_env_entries(prefix, None);
         let entries = collected(entries, &mut sink);
         if let Some(entries) = entries {
-            let mut names: Vec<String> = entries.into_iter().map(|entry| entry.name).collect();
-            names.sort();
-            let shared = names.windows(2).filter_map(|pair| match pair {
-                [first, second] if first == second => Some(first.clone()),
-                _ => None,
-            });
-            sink.shared.extend(shared);
-            sink.shared.dedup();
+            sink.listed = entries.into_iter().map(|entry| entry.name).collect();
         }
         let value = Self::collect_from_env_vars(vars, prefix, None, &mut sink);
         let issues = sink.into_issues();
