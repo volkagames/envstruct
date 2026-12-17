@@ -150,6 +150,21 @@ impl EnvVars {
         self.vars_os()
             .any(|(name, value)| reads(pattern, &name.to_string_lossy()) && value_is_set(&value))
     }
+
+    /// The lowest name of the set variables that the field name `pattern` reads, `None` when
+    /// none is set: a map's `PREFIX_*` names the actual variable, not the pattern.
+    pub(crate) fn first_read_by(&self, pattern: &str) -> Option<String> {
+        if !pattern.ends_with('*') {
+            let value = self.var_os(pattern);
+            let set = value.as_deref().is_some_and(value_is_set);
+            return set.then(|| pattern.to_owned());
+        }
+        self.vars_os()
+            .filter(|(_, value)| value_is_set(value))
+            .map(|(name, _)| name.to_string_lossy().into_owned())
+            .filter(|name| reads(pattern, name))
+            .min()
+    }
 }
 
 /// Whether any of `entries` reads a variable of `vars` that is set, a map's `PREFIX_*` reading
