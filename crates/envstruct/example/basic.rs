@@ -29,9 +29,9 @@ pub struct DB {
     pub debug: bool,
 }
 
-fn main() -> Result<(), envstruct::EnvStructError> {
-    let config = Config::with_prefix("MY_APP")?;
+fn main() -> Result<(), envstruct::Report> {
+    let config = Config::from_env("MY_APP")?;
     println!("{:#?}", config);
-    println!("{}", Config::usage_with_prefix("MY_APP")?);
+    println!("{}", Config::usage("MY_APP"));
     Ok(())
 }
