@@ -165,6 +165,19 @@ mod shadowed {
         #[env(default)]
         pub flag: bool,
         pub gated: Gated,
+        #[env(var = "SHADOW_PORT", default_value = 7)]
+        pub port: u16,
+        #[env(parse_with = word, default = "a")]
+        pub word: ::std::string::String,
+        #[env(sep = "|", default = "x|y")]
+        pub items: ::std::vec::Vec<::std::string::String>,
+    }
+
+    /// A `parse_with` function whose types are named in full, the prelude being shadowed here.
+    pub fn word(
+        text: &str,
+    ) -> ::core::result::Result<::std::string::String, ::core::convert::Infallible> {
+        ::core::result::Result::Ok(::std::string::ToString::to_string(text))
     }
 }
 
@@ -192,6 +205,10 @@ fn the_derive_compiles_where_the_prelude_is_shadowed() {
     // a `#[env(skip)]` field comes from `Default`, not from the environment
     assert_eq!(cfg.cache, shadowed::Cache(0));
     assert_eq!(cfg.gated, shadowed::Gated { on: true, port: 9 });
+    // the attributes `var`, `default_value`, `parse_with` and `sep`
+    assert_eq!(cfg.port, 7);
+    assert_eq!(cfg.word, "a");
+    assert_eq!(cfg.items, ["x", "y"]);
 
     // the usage table is built by the generated `get_env_entries`
     let usage = shadowed::Cfg::usage("APP");

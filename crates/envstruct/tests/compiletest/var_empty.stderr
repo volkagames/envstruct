@@ -1,0 +1,5 @@
+error: `var` is empty: name the variable
+ --> tests/compiletest/var_empty.rs:5:17
+  |
+5 |     #[env(var = "")]
+  |                 ^^

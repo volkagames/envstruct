@@ -38,6 +38,31 @@ pub fn derive(input: TokenStream) -> TokenStream {
     }
 }
 
+/// The source text of `expr` as the usage table shows it: the tokens' text without the spaces
+/// `quote` puts around paths, calls and punctuation (`Duration::from_secs(30)`, not
+/// `Duration :: from_secs (30)`).
+fn source_text(expr: &syn::Expr) -> String {
+    const TIGHT: [(&str, &str); 7] = [
+        (" :: ", "::"),
+        (" (", "("),
+        ("( ", "("),
+        (" )", ")"),
+        (" ,", ","),
+        (" . ", "."),
+        ("& ", "&"),
+    ];
+    let mut text = quote!(#expr).to_string();
+    for (spaced, tight) in TIGHT {
+        text = text.replace(spaced, tight);
+    }
+    text
+}
+
+/// The name of the hidden function that holds field `index`'s `default_value` expression.
+fn default_value_fn(index: usize) -> syn::Ident {
+    format_ident!("__envstruct_default_value_{}", index)
+}
+
 /// The attribute pairs a field cannot hold together, each an error at the attribute. The field's
 /// tokens still expand, one of the pair winning, so the `compile_error` alone fails the build.
 fn check_fields(receiver: &EnvStructInputReceiver) -> proc_macro2::TokenStream {
@@ -51,6 +76,9 @@ fn check_fields(receiver: &EnvStructInputReceiver) -> proc_macro2::TokenStream {
     };
     for field in fields.iter() {
         if let Some(var) = &field.var {
+            if var.is_empty() {
+                refuse(var.span(), "`var` is empty: name the variable");
+            }
             if field.name.is_some() {
                 refuse(var.span(), "`var` names the variable in full: drop `name`");
             }
@@ -60,6 +88,12 @@ fn check_fields(receiver: &EnvStructInputReceiver) -> proc_macro2::TokenStream {
                     "`var` names the variable in full: drop `flatten`",
                 );
             }
+        }
+        if let (Some(DefaultValueAttr(expr)), true) = (&field.default_value, field.skip) {
+            refuse(
+                expr.span(),
+                "a `skip` field reads nothing and takes `Default::default()`: drop `default_value`",
+            );
         }
         if let (Some(DefaultValueAttr(expr)), Some(_)) = (&field.default_value, &field.default) {
             refuse(
@@ -226,7 +260,7 @@ impl EnvStructFieldReceiver {
     pub fn shown_default_expr(&self) -> proc_macro2::TokenStream {
         match &self.default_value {
             Some(DefaultValueAttr(expr)) => {
-                let text = quote!(#expr).to_string();
+                let text = source_text(expr);
                 quote!(::core::option::Option::Some(#text))
             }
             None => self.default_expr(),
@@ -320,18 +354,46 @@ impl ToTokens for EnvStructInputReceiver {
 
                 let collect_fn = collect_fn(fields, refine.as_ref());
                 let env_var_fn = env_var_fn(fields);
+                // A `default_value` expression lives in a function of its own, so it sees the
+                // user's items, not the parse's locals (`vars`, `prefix`, `default`, `sink`).
+                let default_value_fns: Vec<_> = fields
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, field)| !field.skip)
+                    .filter_map(|(index, field)| {
+                        let DefaultValueAttr(expr) = field.default_value.as_ref()?;
+                        let default_fn = default_value_fn(index);
+                        let field_ty = &field.ty;
+                        Some(quote_spanned! {expr.span() =>
+                            #[doc(hidden)]
+                            fn #default_fn() -> #field_ty {
+                                #expr
+                            }
+                        })
+                    })
+                    .collect();
+                let default_value_impl = (!default_value_fns.is_empty()).then(|| {
+                    quote! {
+                        impl #imp #ident #ty #where_clause {
+                            #( #default_value_fns )*
+                        }
+                    }
+                });
 
                 quote! {
+                    #default_value_impl
+
                     #[allow(clippy::useless_conversion)]
                     impl #imp ::envstruct::EnvParseNested for #ident #ty #where_clause {
                         fn get_env_entries(
                             prefix: impl ::core::convert::AsRef<str>,
                             default: ::core::option::Option<&str>,
                         ) -> ::std::vec::Vec<::envstruct::EnvEntry> {
-                            ::std::vec![#( #inspect_exprs, )*]
-                                .into_iter()
-                                .flatten()
-                                .collect()
+                            // typed, so a struct whose every field is skipped lists nothing
+                            let __envstruct_entries: ::std::vec::Vec<
+                                ::std::vec::Vec<::envstruct::EnvEntry>,
+                            > = ::std::vec![#( #inspect_exprs, )*];
+                            __envstruct_entries.into_iter().flatten().collect()
                         }
 
                         #collect_fn
@@ -453,7 +515,8 @@ fn collect_fn(
         match &field.default_value {
             // the default is evaluated only while none of the field's variables is set; once one
             // is, the field parses as if it had no default
-            Some(DefaultValueAttr(expr)) => {
+            Some(DefaultValueAttr(_)) => {
+                let default_fn = default_value_fn(index);
                 let entries = field.entries_expr();
                 quote_spanned! {field.ty.span() =>
                     let #local: ::core::option::Option<#ty> = {
@@ -463,7 +526,7 @@ fn collect_fn(
                                 #parse.map(::core::convert::Into::into);
                             __envstruct_read
                         } else {
-                            ::core::option::Option::Some(#expr)
+                            ::core::option::Option::Some(Self::#default_fn())
                         }
                     };
                 }
@@ -544,9 +607,10 @@ fn collect_fn(
             .map(|(index, field)| {
                 let local = local(*index);
                 let ty = &field.ty;
-                let stand_in = if let Some(DefaultValueAttr(expr)) = &field.default_value {
+                let stand_in = if field.default_value.is_some() {
+                    let default_fn = default_value_fn(*index);
                     quote_spanned! {field.ty.span() =>
-                        ::core::option::Option::Some(#expr)
+                        ::core::option::Option::Some(Self::#default_fn())
                     }
                 } else if field.default.is_some() {
                     let parse = parse_expr(

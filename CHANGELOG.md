@@ -118,7 +118,9 @@
   prefix, so mark a map whose prefix covers a secret too.
 - `#[env(var = "PORT")]` reads a variable by its whole name, without the prefix and in the case
   written, for a variable a platform sets outside the application's prefix (Cloud Run's `PORT`,
-  `http_proxy`). On a nested struct or a map it is the prefix their variables are read under.
+  `http_proxy`). On a nested struct it replaces the prefix, and the names below it are joined in
+  upper case as everywhere (`var = "db"` reads `DB_HOST`); on a map the pattern keeps the case
+  written (`labels_*`).
 - `#[env(default_value = expr)]` gives a default as a Rust expression of the field's type, for a
   default no text can give. It is evaluated only when none of the field's variables is set; once
   one is, a value that does not parse is an error, not a fall back to the default.

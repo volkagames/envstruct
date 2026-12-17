@@ -1,0 +1,5 @@
+error: a `skip` field reads nothing and takes `Default::default()`: drop `default_value`
+ --> tests/compiletest/skip_default_value.rs:5:33
+  |
+5 |     #[env(skip, default_value = 42)]
+  |                                 ^^

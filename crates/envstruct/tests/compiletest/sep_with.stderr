@@ -1,0 +1,5 @@
+error: `sep` splits the value for the field's own type: drop `with`, `from_str` or `parse_with`
+ --> tests/compiletest/sep_with.rs:9:43
+  |
+9 |     #[env(parse_with = parse_hosts, sep = "|")]
+  |                                           ^^^

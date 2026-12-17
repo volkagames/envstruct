@@ -420,3 +420,113 @@ fn without_sep_lists_split_on_comma_and_maps_on_semicolon() {
         HashMap::from([("x".to_owned(), 1), ("y".to_owned(), 2)])
     );
 }
+
+// ---- fixes after review ----
+
+#[derive(EnvStruct, Debug)]
+struct Lower {
+    #[env(var = "db")]
+    db: Db,
+    #[env(var = "labels")]
+    labels: EnvMap<String, String>,
+}
+
+#[test]
+fn var_on_a_nested_struct_is_a_prefix_joined_in_upper_case() {
+    // catches docs and code parting ways: on a nested struct `var` is the prefix, and the names
+    // below it are joined in upper case as everywhere; a map's pattern keeps the case written
+    let lower = Lower::from_vars("APP", [("DB_HOST", "h"), ("labels_a", "1")]).unwrap();
+    assert_eq!(lower.db.host, "h");
+    assert_eq!(lower.labels.get("a").map(String::as_str), Some("1"));
+
+    // the refusal beside it: the lower-case name below a nested `var` is not read
+    let Err(report) = Lower::from_vars("APP", [("db_host", "h")]) else {
+        panic!("`db_host` is not `DB_HOST`");
+    };
+    assert_eq!(report[0].var(), "DB_HOST");
+    assert_eq!(report[0].code(), &Code::Missing);
+}
+
+#[derive(EnvStruct, Debug)]
+struct Pair {
+    host: String,
+    port: u16,
+}
+
+#[derive(EnvStruct, Debug)]
+struct PairDefault {
+    #[env(default_value = Pair { host: "localhost".to_owned(), port: 5432 })]
+    db: Pair,
+}
+
+#[test]
+fn default_value_of_a_section_gives_way_once_any_of_its_variables_is_set() {
+    // catches `default_value` waiting for every variable of the section rather than any: one set
+    // value would be dropped for the default
+    let config = PairDefault::from_vars::<&str, &str>("", []).unwrap();
+    assert_eq!(
+        (config.db.host.as_str(), config.db.port),
+        ("localhost", 5432)
+    );
+
+    let Err(report) = PairDefault::from_vars("", [("DB_HOST", "db.local")]) else {
+        panic!("a section once set reads every required field");
+    };
+    assert_eq!(report[0].var(), "DB_PORT");
+    assert_eq!(report[0].code(), &Code::Missing);
+}
+
+/// Items whose names are also the parse's locals: a `default_value` must see these.
+fn prefix() -> u16 {
+    7
+}
+fn vars() -> u16 {
+    8
+}
+
+#[derive(EnvStruct, Debug)]
+struct LocalNames {
+    #[env(default_value = prefix())]
+    a: u16,
+    #[env(default_value = vars())]
+    b: u16,
+}
+
+#[test]
+fn default_value_sees_the_users_items_not_the_parses_locals() {
+    // catches the expression placed inside the parse, where `prefix` and `vars` are its locals
+    let config = LocalNames::from_vars::<&str, &str>("", []).unwrap();
+    assert_eq!((config.a, config.b), (7, 8));
+
+    // the accepted case beside it: a set variable still wins
+    let config = LocalNames::from_vars("", [("A", "1")]).unwrap();
+    assert_eq!((config.a, config.b), (1, 8));
+}
+
+#[allow(dead_code)] // read only through its usage table
+#[derive(EnvStruct, Debug)]
+struct Spelled {
+    #[env(default_value = std::time::Duration::from_secs(30))]
+    timeout: std::time::Duration,
+}
+
+#[test]
+fn default_value_reads_in_usage_as_written() {
+    // catches the usage table showing `quote`'s spacing (`Duration :: from_secs (30)`)
+    let rows = usage_rows(&Spelled::usage(""));
+    assert_eq!(rows[0][2], r#""std::time::Duration::from_secs(30)""#);
+}
+
+#[derive(EnvStruct, Debug, Default)]
+struct AllSkipped {
+    #[env(skip)]
+    cache: u16,
+}
+
+#[test]
+fn a_struct_whose_every_field_is_skipped_compiles_and_lists_nothing() {
+    // catches the generated listing left untyped: with no field to list it did not compile
+    let config = AllSkipped::from_vars::<&str, &str>("APP", []).unwrap();
+    assert_eq!(config.cache, 0);
+    assert_eq!(AllSkipped::get_env_entries("APP", None).len(), 0);
+}
