@@ -362,6 +362,7 @@ fn a_variable_two_fields_read_is_softened_only_where_the_section_off_reads_it() 
     assert_eq!(
         summary(&report),
         vec![
+            issue("APP_SEC_PORT", "shared", Severity::Warning),
             issue("APP_SEC_PORT", "invalid", Severity::Warning),
             issue("APP_SEC_PORT", "invalid", Severity::Error),
         ]
@@ -733,7 +734,10 @@ fn a_refine_error_about_a_variable_a_field_on_reads_too_stays_an_error() {
     assert!(value.is_none());
     assert_eq!(
         summary(&report),
-        vec![issue("APP_SEC_PORT", "invalid", Severity::Error)]
+        vec![
+            issue("APP_SEC_PORT", "shared", Severity::Warning),
+            issue("APP_SEC_PORT", "invalid", Severity::Error),
+        ]
     );
 }
 
@@ -993,7 +997,10 @@ fn a_section_off_inside_a_section_off_is_remembered_once() {
     assert!(value.is_none());
     assert_eq!(
         summary(&report),
-        vec![issue("APP_O_INNER_PORT", "invalid", Severity::Error)]
+        vec![
+            issue("APP_O_INNER_PORT", "shared", Severity::Warning),
+            issue("APP_O_INNER_PORT", "invalid", Severity::Error),
+        ]
     );
 }
 
@@ -1282,6 +1289,7 @@ fn a_switch_another_field_still_on_reads_keeps_the_prefix_an_error() {
     assert_eq!(
         summary(&report),
         vec![
+            issue("APP_MAIL_ENABLED", "shared", Severity::Warning),
             issue("APP_MAIL", "rejected", Severity::Error),
             issue("APP_MAIL_ENABLED", "rejected", Severity::Error),
         ]

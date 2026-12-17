@@ -27,6 +27,7 @@ mod error;
 mod issue;
 mod parse_nested;
 mod parse_primitive;
+mod secret;
 mod usage;
 mod with_from_str;
 mod with_json;
@@ -38,6 +39,7 @@ pub use error::*;
 pub use issue::*;
 pub use parse_nested::*;
 pub use parse_primitive::*;
+pub use secret::*;
 pub use usage::*;
 pub use with_from_str::*;
 // the module exists only with the feature: a glob of a missing module fails the build
@@ -50,7 +52,7 @@ pub use envstruct_derive::*;
 pub mod prelude {
     pub use super::{
         env_map::*, env_struct::*, env_vars::*, error::*, issue::*, parse_nested::*,
-        parse_primitive::*, usage::*, with_from_str::*,
+        parse_primitive::*, secret::*, usage::*, with_from_str::*,
     };
     // the two modules exist only with the feature: a glob of a missing module fails the build
     #[cfg(feature = "serde_json")]

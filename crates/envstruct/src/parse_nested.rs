@@ -100,7 +100,8 @@ pub trait EnvParseNested {
 }
 
 /// `None` while none of the variables `T` reads is set; once one is, `T` is read whole and each
-/// of its issues reported.
+/// of its issues reported. A `missing` issue the present section records gets the message naming
+/// the first set variable in name order: the reason the section is required.
 impl<T: EnvParseNested> EnvParseNested for Option<T> {
     fn collect_from_env_vars(
         vars: &EnvVars,
@@ -112,12 +113,21 @@ impl<T: EnvParseNested> EnvParseNested for Option<T> {
         Self: Sized,
     {
         let var_name = var_name.as_ref();
+        // the entries of the section cover the sections below it too, so the set variable named
+        // may sit inside one of those; a map's pattern names the actual variable under it
         let entries = T::get_env_entries(var_name, default);
-        let set = entries.iter().any(|entry| vars.any_read_by(&entry.name));
-        if !set {
+        let set = entries
+            .iter()
+            .filter_map(|entry| vars.first_read_by(&entry.name))
+            .min();
+        let Some(set) = set else {
             return Some(None);
-        }
-        T::collect_from_env_vars(vars, var_name, default, sink).map(Some)
+        };
+        let mark = sink.mark();
+        let value = T::collect_from_env_vars(vars, var_name, default, sink);
+        let message = format!("required because `{set}` is set");
+        sink.explain_missing(mark, &message);
+        value.map(Some)
     }
 
     fn get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Vec<EnvEntry> {

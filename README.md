@@ -224,11 +224,14 @@ An issue names its variable (`var()`), a `code()`, a `severity()`, the `value()`
 | `DuplicateKey { first }` | `duplicate_key` | error | gives the same map key as `first` |
 | `Unknown` | `unknown` | warning | is under the namespace, and no field reads it (`unknown_vars`) |
 | `Ignored { without }` | `ignored` | warning | has no effect while `without` is not set: an application records it with `Issue::ignored(var, without)` |
+| `Shared` | `shared` | warning | is read by more than one field |
 | `Custom(word)` | the word | as recorded | an issue of the application's own |
 
 `Code` and `Severity` are `#[non_exhaustive]`: a `match` on them needs a `_` arm.
 
 An application records issues of its own from a `refine` with `RefineCtx::push`: `Issue::error(var, code)`, `Issue::warning(var, code)` or `Issue::ignored(var, without)`, with a `Code` of the library's or `Code::Custom("deprecated".into())`, and `with_value`, `with_message` and `with_source` to fill it. A message follows the code's text; with a `Custom` code it replaces the word.
+
+A nested `Option<Struct>` is `None` while none of its variables is set; once one is, its required fields are required, and their `missing` issues say which variable made the section present: `` `APP_DB_HOST` is not set or is empty: required because `APP_DB_PORT` is set ``.
 
 - `#[env(gate)]` marks a switch (`bool`, or `Option<bool>` where unset is on). While it is off nothing reads the section, so what is recorded while the section is parsed is switched off:
 
@@ -274,6 +277,8 @@ A declared `default = ""` is the program's own value and still applies: a field 
 A variable not marked is shown everywhere, so mark every field that can hold a secret, and every field that reads the same variable: a variable read by any field not marked is shown. A map reads every name under its prefix: a map `db` next to a secret `db_password` reads `..._DB_PASSWORD` too, and shows it when the value does not parse as the map's. Mark the map, or give the secret a name outside its prefix.
 
 Inside a marked field every issue keeps only its variable, code, severity and switch, and its text is the library's own, whoever records it, a parser written by hand or a `refine` of a struct below the field included: an application's own message there is dropped too. An issue the `refine` of an enclosing struct records holds whatever the check puts in it, and the struct's own `Debug` is the application's.
+
+`Secret<T>` carries the marking in the type: its `Debug` and `Display` write `<secret>`, its issues hold `<secret>` as their value, and its usage entries hide the default, all like a `#[env(secret)]` field's, with no attribute to leave out. The value is there through `expose()` and `into_inner()`: comparing it or logging it is the application's call, and `Secret` has no `PartialEq` to make it by accident. A secret inside a collection is not hidden by the item: a `Vec<Secret<String>>` shows the list's own value when the list does not parse. Write `Secret<Vec<String>>`, which hides the list whole.
 
 ## Features
 

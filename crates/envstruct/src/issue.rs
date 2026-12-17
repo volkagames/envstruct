@@ -98,6 +98,8 @@ pub enum Code {
         /// The variable it needs.
         without: String,
     },
+    /// A variable two fields read.
+    Shared,
     /// A code of the application's own, for an issue a `refine` records; the word is the code.
     Custom(Cow<'static, str>),
 }
@@ -115,6 +117,7 @@ impl Code {
             Code::DuplicateKey { .. } => "duplicate_key",
             Code::Unknown => "unknown",
             Code::Ignored { .. } => "ignored",
+            Code::Shared => "shared",
             Code::Custom(word) => word,
         }
     }
@@ -146,6 +149,7 @@ impl fmt::Display for Code {
 /// DuplicateKey    `X` gives the same key as `FIRST`
 /// Unknown         `X` is read by no setting
 /// Ignored         `X` has no effect while `WITHOUT` is not set
+/// Shared          `X` is read by more than one field
 /// Custom          `X`: word
 /// ```
 ///
@@ -485,6 +489,7 @@ impl Issue {
             (Code::Ignored { without }, _) => {
                 write!(f, "`{var}` has no effect while `{without}` is not set")
             }
+            (Code::Shared, _) => write!(f, "`{var}` is read by more than one field"),
             (Code::Custom(word), _) => write!(f, "`{var}`: {word}"),
         }
     }
@@ -928,6 +933,20 @@ impl IssueSink {
     /// Ends the parse of a `#[env(secret)]` field. Called by the derive.
     pub fn leave_secret(&mut self) {
         self.secret = self.secret.saturating_sub(1);
+    }
+
+    /// Gives `message` to every `Code::Missing` issue recorded since `mark` that has none: why an
+    /// optional section that is present is required. An inner optional section explains its own
+    /// issues first, so one already carrying a message is left alone. Called by the library for
+    /// an `Option<Struct>`.
+    #[doc(hidden)]
+    pub fn explain_missing(&mut self, mark: SinkMark, message: &str) {
+        let start = mark.issues.min(self.issues.len());
+        for issue in self.issues.iter_mut().skip(start) {
+            if issue.code == Code::Missing && issue.message.is_none() {
+                issue.message = Some(message.into());
+            }
+        }
     }
 
     /// The position of the sink now, where a struct's parse starts. Called by the derive.

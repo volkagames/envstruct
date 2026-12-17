@@ -657,7 +657,8 @@ where
 }
 
 /// An unset variable is `None`, with nothing recorded; a set one that does not parse is still an
-/// issue.
+/// issue. The read of a set variable is `T`'s own, so the issue of a `Secret<T>` value is hidden
+/// the way `Secret` hides it.
 impl<T: EnvParsePrimitive> EnvParsePrimitive for Option<T> {
     fn parse(val: &str) -> Result<Self, BoxError> {
         Ok(Some(T::parse(val)?))
@@ -669,15 +670,15 @@ impl<T: EnvParsePrimitive> EnvParsePrimitive for Option<T> {
         default: Option<&str>,
         sink: &mut IssueSink,
     ) -> Option<Self> {
-        let parsed = read_var(vars, var_name.as_ref(), default, Self::parse);
-        match parsed {
-            Ok(value) => Some(value),
-            Err(issue) if issue.code() == &Code::Missing => Some(None),
-            Err(issue) => {
-                sink.push(issue);
-                None
-            }
+        // an unset variable without a declared default is `None` before anything is read, so
+        // nothing is recorded for it; a value that is not unicode counts as set, so its issue
+        // is still recorded
+        let var_name = var_name.as_ref();
+        let unset = default.is_none() && !vars.any_read_by(var_name);
+        if unset {
+            return Some(None);
         }
+        T::collect_from_env_vars(vars, var_name, default, sink).map(Some)
     }
 }
 
