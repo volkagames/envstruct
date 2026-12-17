@@ -97,17 +97,19 @@ impl EnvStructFieldReceiver {
             .as_ref()
             .map(|default| match default {
                 DefaultAttr::String(str) => {
-                    quote!(Some(#str))
+                    quote!(::core::option::Option::Some(#str))
                 }
                 DefaultAttr::Type(typ) => {
-                    quote!(Some(&#typ.to_string()))
+                    quote!(::core::option::Option::Some(&::std::string::ToString::to_string(&#typ)))
                 }
                 DefaultAttr::Default => {
-                    let ty = normalize_type_path(&self.ty);
-                    quote!(Some(&#ty::default().to_string()))
+                    let ty = &self.ty;
+                    quote!(::core::option::Option::Some(&::std::string::ToString::to_string(
+                        &<#ty as ::core::default::Default>::default()
+                    )))
                 }
             })
-            .unwrap_or_else(|| quote!(None))
+            .unwrap_or_else(|| quote!(::core::option::Option::None))
     }
 
     /// Generates a token stream for the environment variable name.
@@ -115,7 +117,7 @@ impl EnvStructFieldReceiver {
         let var_name = self.name.clone().unwrap_or_else(|| {
             self.ident
                 .as_ref()
-                .map(|v| quote!(#v).to_string())
+                .map(|v| syn::ext::IdentExt::unraw(v).to_string())
                 .unwrap_or_default()
         });
 
@@ -144,7 +146,7 @@ impl ToTokens for EnvStructInputReceiver {
             ast::Data::Enum(_) => {
                 quote_spanned! {ty.span() =>
                     impl #imp ::envstruct::EnvParsePrimitive for #ident #ty #where_clause {
-                        fn parse(val: &str) -> std::result::Result<Self, ::envstruct::BoxError> {
+                        fn parse(val: &str) -> ::core::result::Result<Self, ::envstruct::BoxError> {
                             ::core::result::Result::Ok(val.parse::<#ident>()?)
                         }
                     }
@@ -162,17 +164,18 @@ impl ToTokens for EnvStructInputReceiver {
 
                         if field.skip {
                              quote_spanned! {field.ty.span() =>
-                                #field_name: Default::default()
+                                #field_name: ::core::default::Default::default()
                             }
                         } else if field.secret {
                             quote_spanned! {field.ty.span() =>
-                                #field_name: #field_type::parse_from_env_vars(vars, #var_name_expr, #var_default)
-                                    .map_err(::envstruct::EnvStructError::into_secret)?
-                                    .into()
+                                #field_name: ::core::convert::Into::into(
+                                    #field_type::parse_from_env_vars(vars, #var_name_expr, #var_default)
+                                        .map_err(::envstruct::EnvStructError::into_secret)?
+                                )
                             }
                         } else {
                             quote_spanned! {field.ty.span() =>
-                                #field_name: #field_type::parse_from_env_vars(vars, #var_name_expr, #var_default)?.into()
+                                #field_name: ::core::convert::Into::into(#field_type::parse_from_env_vars(vars, #var_name_expr, #var_default)?)
                             }
                         }
 
@@ -207,18 +210,33 @@ impl ToTokens for EnvStructInputReceiver {
                 quote! {
                     #[allow(clippy::useless_conversion)]
                     impl #imp ::envstruct::EnvParseNested for #ident #ty #where_clause {
-                        fn parse_from_env_var(prefix: impl AsRef<str>, default: Option<&str>) -> std::result::Result<Self, ::envstruct::EnvStructError> {
+                        fn parse_from_env_var(
+                            prefix: impl ::core::convert::AsRef<str>,
+                            default: ::core::option::Option<&str>,
+                        ) -> ::core::result::Result<Self, ::envstruct::EnvStructError> {
                             <Self as ::envstruct::EnvParseNested>::parse_from_env_vars(&::envstruct::EnvVars::process(), prefix, default)
                         }
 
-                        fn parse_from_env_vars(vars: &::envstruct::EnvVars, prefix: impl AsRef<str>, default: Option<&str>) -> std::result::Result<Self, ::envstruct::EnvStructError> {
+                        fn parse_from_env_vars(
+                            vars: &::envstruct::EnvVars,
+                            prefix: impl ::core::convert::AsRef<str>,
+                            default: ::core::option::Option<&str>,
+                        ) -> ::core::result::Result<Self, ::envstruct::EnvStructError> {
                             ::core::result::Result::Ok(Self {
                                 #( #field_exprs, )*
                             })
                         }
 
-                        fn get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> std::result::Result<Vec<::envstruct::EnvEntry>, ::envstruct::EnvStructError> {
-                            ::core::result::Result::Ok(vec![#( #inspect_exprs, )*].into_iter().flatten().collect())
+                        fn get_env_entries(
+                            prefix: impl ::core::convert::AsRef<str>,
+                            default: ::core::option::Option<&str>,
+                        ) -> ::core::result::Result<::std::vec::Vec<::envstruct::EnvEntry>, ::envstruct::EnvStructError> {
+                            ::core::result::Result::Ok(
+                                ::std::vec![#( #inspect_exprs, )*]
+                                    .into_iter()
+                                    .flatten()
+                                    .collect(),
+                            )
                         }
 
                         #collect_fn
@@ -475,7 +493,7 @@ fn collect_fn(
     quote! {
         fn collect_from_env_vars(
             vars: &::envstruct::EnvVars,
-            prefix: impl AsRef<str>,
+            prefix: impl ::core::convert::AsRef<str>,
             default: ::core::option::Option<&str>,
             sink: &mut ::envstruct::IssueSink,
         ) -> ::core::option::Option<Self> {

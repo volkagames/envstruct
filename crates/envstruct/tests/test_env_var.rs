@@ -128,7 +128,7 @@ fn a_dotted_path_goes_through_a_wrapper() {
 
 #[derive(EnvStruct, Debug)]
 struct Raw {
-    // `name` steps around the variable a raw identifier would read
+    // `name` wins over the field's own name
     #[env(name = "kind")]
     r#type: u16,
 }
@@ -138,6 +138,22 @@ fn a_raw_identifier_is_named_without_its_prefix() {
     // catches: keying the field by `r#type`, as written, instead of the name Rust gives it
     assert_eq!(Raw::env_var("APP", "type").as_deref(), Some("APP_KIND"));
     assert_eq!(Raw::env_var("APP", "r#type"), None);
+}
+
+#[derive(EnvStruct, Debug)]
+struct RawRead {
+    r#type: u16,
+}
+
+#[test]
+fn a_raw_identifier_reads_its_plain_name() {
+    // catches: building the variable name from the raw identifier, which gives `APP_R#TYPE`
+    let read = RawRead::with_prefix_from_vars("APP", [("APP_TYPE", "7")]).unwrap();
+    assert_eq!(read.r#type, 7);
+    assert_eq!(RawRead::env_var("APP", "type").as_deref(), Some("APP_TYPE"));
+    let usage = RawRead::usage_with_prefix("APP").unwrap();
+    assert!(usage.contains("APP_TYPE"), "{usage}");
+    assert!(!usage.contains("R#TYPE"), "{usage}");
 }
 
 #[derive(EnvStruct, Debug)]
