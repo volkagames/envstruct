@@ -16,9 +16,16 @@
   `RefineCtx`, `IssueSink`, `EnvStructIssues` and others), and every type that implements
   `EnvParseNested` gains `safe_parse` and `unknown_vars`. They can clash with a glob import from another
   crate or with a method of the same name on a trait of your own.
-- `EnvParseNested` and `EnvParsePrimitive` gain the associated function `env_var`, which the derive
-  calls on every field's type. A type that has an inherent `env_var` of its own, with another
-  signature, no longer compiles as a field of a derived struct: rename it.
+- `EnvParseNested` and `EnvParsePrimitive` gain `collect_from_env_vars` and the associated function
+  `env_var`, which the derive calls on every field's type. A field type with an inherent function of
+  either name takes that call: one with another signature no longer compiles, and one with the same
+  signature is what `safe_parse` calls instead of the trait's. Rename it.
+- `EnvStructError` is `#[non_exhaustive]` and gains `DuplicateKey`: a `match` on it needs a `_` arm.
+- A map key two variables give, as `APP_PORTS_1` and `APP_PORTS_01` do for a number key or
+  `APP_NAMES_A` and `APP_NAMES__A` for a string key, is an error (`DuplicateKey`, code
+  `duplicate_key`), and so is a key a list map (`HashMap`, `BTreeMap`) gives twice. The later value
+  replaced the earlier one before, without a word.
+- A field named by a raw identifier (`r#type`) reads `PREFIX_TYPE`, not `PREFIX_R#TYPE`.
 - A value that is not valid unicode is an error even when the field has a default; it took the default
   before, without a word. `EnvStructError::InvalidVarFormat`, which holds the variable's name, now reads
   "Environment variable `NAME` is not valid unicode" instead of calling the name a value.
@@ -39,19 +46,29 @@ still stop at the first failure and run no `refine` and no `gate`.
   `Default`; a declared default that cannot build the field is an error.
 - `#[env(refine = path)]` on a struct runs a check across fields once each of its own fields has
   parsed. It runs while a section below is off too, and such a section may hold stand-ins, so a check
-  that reads it looks at its switch. An error it records about a variable that only a section off reads
-  becomes a warning. `RefineCtx::var("ftps.port")` gives the variable a field reads, following `name`,
-  `flatten` and nested structs, or `None` for a field the struct does not have.
+  that reads it looks at its switch. An error it records about a variable that only sections switched
+  off read, or about the prefix of a map or a nested struct whose every name is switched off, becomes a
+  warning; one about a variable a field still on reads stays an error. A value that parsed but that the
+  check refuses has the code `BasicCode::Rejected`. `RefineCtx::var("ftps.port")` gives the variable a
+  field reads, following `name`, `flatten` and nested structs, or `None` for a field the struct does
+  not have.
 - A map (`EnvMap`, and an `Option` of one) reports every entry that does not parse, not only the
   first.
 - `unknown_vars` lists the variables under a namespace that no field reads.
+- `Severity` and `BasicCode` are `#[non_exhaustive]`, so new kinds of issue are no break.
 
 `#[env(secret)]` marks a field whose variables hold secrets, in both parses. Their values are shown
 nowhere the library shows a value: not in errors, not in issues, not in the usage table. What the
-`refine` of an enclosing struct records, and the struct's own `Debug`, stay the application's.
+`refine` of an enclosing struct records, and the struct's own `Debug`, stay the application's. A map
+reads every name under its prefix, so mark a map whose prefix covers a secret too.
 
 ### Changed
 
+- The `Debug` of `EnvVars` shows the names of a fixed set, never their values, which may be secrets.
+- The crates declare `rust-version = "1.88"`, which 2.0 already needed through darling 0.24, the derive's
+  dependency: an older compiler now stops at that message instead of a build error.
+- The README is the crate's documentation, its examples run as doctests, and docs.rs builds it with
+  every feature.
 - An `Option` of a map (`Option<EnvMap<_, _>>`) was always `None`; it is now `Some` once a variable
   under its prefix is set. `EnvMap` implements `Default`.
 - A map reads its entries in the order of their names, so the error the fail-fast parse returns for a
@@ -62,6 +79,15 @@ nowhere the library shows a value: not in errors, not in issues, not in the usag
   error that wraps them already shows it. Their cause is no longer an `EnvStructError::InvalidVarFormat`:
   it is std's `ParseIntError` for the non-zero integers and a plain message for a map entry without
   `=`. Code that downcasts `source()` meets the new types.
+
+### Fixed
+
+- The crate did not build without the `serde_json` feature, a `jiff`-only build included.
+- The derive named `Some`, `None`, `Vec` and other prelude items without their path, and called
+  `default`, `to_string` and `into` as methods, so an enum of the application with a variant `None`
+  under a glob import, a type of its own named `Vec` or `Default`, or a trait of its own with one of
+  those methods broke the build.
+- The README called `Config::usage("MY_APP")`, which does not exist; it is `usage_with_prefix`.
 
 ### Deprecation notice
 
