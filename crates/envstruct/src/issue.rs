@@ -407,15 +407,6 @@ struct Inactive {
     gate: String,
 }
 
-/// Whether the field name `pattern` reads `var`: a map's `PREFIX_*` reads every name under its
-/// prefix.
-fn reads(pattern: &str, var: &str) -> bool {
-    match pattern.strip_suffix('*') {
-        Some(prefix) => var.starts_with(prefix),
-        None => pattern == var,
-    }
-}
-
 impl IssueSink {
     /// An empty sink.
     pub fn new() -> Self {

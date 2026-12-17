@@ -46,10 +46,11 @@ pub enum EnvStructError {
     #[error("{CAPTION}. Invalid key format `{0}`")]
     InvalidKeyFormat(String),
 
-    /// Error that occurs when an environment variable value has an invalid format.
+    /// Error that occurs when the value of an environment variable is not valid unicode.
     ///
-    /// The string is the invalid value.
-    #[error("{CAPTION}. Invalid environment value format `{0}`")]
+    /// The string is the name of the variable; its value is not shown, since it cannot be
+    /// printed as text.
+    #[error("{CAPTION}. Environment variable `{0}` is not valid unicode")]
     InvalidVarFormat(String),
 }
 
