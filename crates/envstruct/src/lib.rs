@@ -4,6 +4,7 @@
     all(feature = "url", feature = "humantime", feature = "bytesize"),
     doc = include_str!("../README.md")
 )]
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![allow(internal_features)]
 #![cfg_attr(
     not(test),
