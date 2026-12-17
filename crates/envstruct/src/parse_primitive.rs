@@ -151,11 +151,11 @@ pub trait EnvParsePrimitive {
     /// assert_eq!(entries[0].default.as_deref(), Some("80"));
     /// ```
     fn get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Vec<EnvEntry> {
-        vec![EnvEntry {
-            name: prefix.as_ref().to_string(),
-            typ: std::any::type_name::<Self>().to_string(),
-            default: default.map(|v| v.to_string()),
-        }]
+        vec![EnvEntry::new(
+            prefix.as_ref(),
+            std::any::type_name::<Self>(),
+            default,
+        )]
     }
 
     /// A primitive has no fields: always `None`. See `EnvParseNested::env_var`.
@@ -652,6 +652,14 @@ where
 impl<T: EnvParsePrimitive> EnvParsePrimitive for Option<T> {
     fn parse(val: &str) -> Result<Self, BoxError> {
         Ok(Some(T::parse(val)?))
+    }
+
+    fn get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Vec<EnvEntry> {
+        // a field inside an `Option` never fails the parse while its variable is unset: the
+        // variable is not required. The entry is the default's, naming `Option<T>` as its type.
+        let mut entry = EnvEntry::new(prefix.as_ref(), std::any::type_name::<Self>(), default);
+        entry.required = false;
+        vec![entry]
     }
 
     fn collect_from_env_vars(

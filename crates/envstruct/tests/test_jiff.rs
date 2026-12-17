@@ -233,10 +233,10 @@ fn test_jiff_defaults_and_usage() {
     assert_eq!(
         usage,
         concat!(
-            " NAME           | TYPE      | DEFAULT\n",
-            "----------------+-----------+------------------------\n",
-            " TEST_TIMESTAMP | Timestamp | \"2024-08-19T12:34:56Z\"\n",
-            " TEST_SPAN      | Span      | \"1h 30m\"\n",
+            " NAME           | TYPE      | DEFAULT                | REQUIRED | DESCRIPTION\n",
+            "----------------+-----------+------------------------+----------+-------------\n",
+            " TEST_TIMESTAMP | Timestamp | \"2024-08-19T12:34:56Z\" |          |\n",
+            " TEST_SPAN      | Span      | \"1h 30m\"               |          |\n",
         )
     );
 }

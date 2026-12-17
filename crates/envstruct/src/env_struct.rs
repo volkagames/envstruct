@@ -198,8 +198,9 @@ pub trait EnvStruct: EnvParseNested {
             .collect()
     }
 
-    /// The usage table of the fields' variables under `prefix`: each variable's name, type and
-    /// declared default, quoted so that an empty default shows.
+    /// The usage table of the fields' variables under `prefix`: each variable's name, type,
+    /// declared default quoted so that an empty default shows, whether it is required (`yes`),
+    /// and the description its field's doc comment gives.
     ///
     /// # Examples
     ///
@@ -216,10 +217,10 @@ pub trait EnvStruct: EnvParseNested {
     /// assert_eq!(
     ///     Config::usage("APP"),
     ///     concat!(
-    ///         " NAME     | TYPE   | DEFAULT\n",
-    ///         "----------+--------+---------\n",
-    ///         " APP_PORT | u16    | \"8080\"\n",
-    ///         " APP_HOST | String |\n",
+    ///         " NAME     | TYPE   | DEFAULT | REQUIRED | DESCRIPTION\n",
+    ///         "----------+--------+---------+----------+-------------\n",
+    ///         " APP_PORT | u16    | \"8080\"  |          |\n",
+    ///         " APP_HOST | String |         | yes      |\n",
     ///     ),
     /// );
     /// ```

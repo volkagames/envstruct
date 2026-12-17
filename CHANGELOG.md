@@ -63,6 +63,9 @@
   `NAME=` was `Some("")` and is now `None`; a required `String` or `Vec` read from `NAME=` was empty and
   is now `missing`, whose issue says "is not set or is empty". A nested `Option<Struct>` whose
   variables are all empty is `None`, and `unknown_vars` does not list a variable left empty.
+- `EnvEntry` is `#[non_exhaustive]` and gains the fields `required` and `description`: a
+  `get_env_entries` of your own builds its entries with `EnvEntry::new` and sets those fields;
+  an `EnvEntry { .. }` literal no longer compiles.
 
 ### Added
 
@@ -133,12 +136,16 @@
 - `Secret<T>` carries that marking in the type: its `Debug` and `Display` write `<secret>`, its issues
   hold `<secret>` as their value, and its usage entries hide the default, without an attribute to leave
   out, also with a parser of the field's own (`with`, `parse_with`); behind a type alias such a field
-  needs `#[env(secret)]`. `expose()` and `into_inner()` give the value; the type has no `PartialEq`. Write `Secret<Vec<T>>`,
-  not `Vec<Secret<T>>`: the list's own value shows where the list does not parse.
+  needs `#[env(secret)]`. `expose()` and `into_inner()` give the value; the type has no `PartialEq`.
+  Write `Secret<Vec<T>>`, not `Vec<Secret<T>>`: the list's own value shows where the list does not
+  parse.
 - A variable two fields read is now reported once as a `shared` warning naming it; the parse itself
   succeeds, so `from_env` and `from_vars` drop it.
 - The `missing` issue of a present nested `Option<Struct>` says which variable made the section required:
   `` `APP_DB_HOST` is not set or is empty: required because `APP_DB_PORT` is set ``.
+- The usage table gains the `REQUIRED` and `DESCRIPTION` columns. REQUIRED is `yes` for every
+  variable the service will not start without while its section is on: no default, and not inside an
+  `Option` or an `EnvMap`. DESCRIPTION is the field's first `///` paragraph, as one line.
 
 ### Changed
 

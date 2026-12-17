@@ -96,10 +96,10 @@ where
     /// assert!(entries[0].typ.ends_with("SocketAddr"), "{}", entries[0].typ);
     /// ```
     pub fn get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Vec<EnvEntry> {
-        vec![EnvEntry {
-            name: prefix.as_ref().to_string(),
-            typ: std::any::type_name::<T>().to_string(),
-            default: default.map(|v| v.to_string()),
-        }]
+        vec![EnvEntry::new(
+            prefix.as_ref(),
+            std::any::type_name::<T>(),
+            default,
+        )]
     }
 }

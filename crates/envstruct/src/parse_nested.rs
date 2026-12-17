@@ -131,7 +131,13 @@ impl<T: EnvParseNested> EnvParseNested for Option<T> {
     }
 
     fn get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Vec<EnvEntry> {
-        T::get_env_entries(prefix, default)
+        // while the field is an `Option`, none of its variables is required: unset, the field
+        // is simply `None`
+        let mut entries = T::get_env_entries(prefix, default);
+        for entry in entries.iter_mut() {
+            entry.required = false;
+        }
+        entries
     }
 
     fn env_var(prefix: &str, field: &str) -> Option<String> {

@@ -88,10 +88,10 @@ impl<T: for<'a> serde::de::Deserialize<'a>> WithJson<T> {
     /// assert_eq!(entries[0].default.as_deref(), Some("[]"));
     /// ```
     pub fn get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Vec<EnvEntry> {
-        vec![EnvEntry {
-            name: prefix.as_ref().to_string(),
-            typ: std::any::type_name::<Self>().to_string(),
-            default: default.map(|v| v.to_string()),
-        }]
+        vec![EnvEntry::new(
+            prefix.as_ref(),
+            std::any::type_name::<Self>(),
+            default,
+        )]
     }
 }
