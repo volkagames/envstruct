@@ -4,15 +4,6 @@
 
 use envstruct::prelude::*;
 
-/// The rows of `usage` as trimmed cells, the header and separator dropped.
-fn usage_rows(usage: &str) -> Vec<Vec<String>> {
-    usage
-        .lines()
-        .skip(2)
-        .map(|line| line.split('|').map(|cell| cell.trim().to_owned()).collect())
-        .collect()
-}
-
 /// The entry `entries` lists for the variable `name`.
 fn entry<'a>(entries: &'a [EnvEntry], name: &str) -> &'a EnvEntry {
     entries
@@ -66,6 +57,30 @@ fn a_variable_is_required_when_no_default_and_no_option_covers_it() {
     assert!(required("APP_PARSED"));
 }
 
+#[derive(EnvStruct)]
+struct Smtp {
+    #[env(gate, default = false)]
+    enabled: bool,
+    host: String,
+}
+
+#[derive(EnvStruct)]
+struct Mailer {
+    smtp: Smtp,
+}
+
+#[test]
+fn a_field_of_a_gated_section_is_required_while_the_section_is_on() {
+    // catches: `required` cleared on a gated section's fields, which an operator turning the
+    // section on has to set
+    let entries = Mailer::get_env_entries("APP", None);
+    assert!(!entry(&entries, "APP_SMTP_ENABLED").required);
+    assert!(entry(&entries, "APP_SMTP_HOST").required);
+    // the section off reads nothing, so the unset field fails no parse
+    let (value, report) = Mailer::parse("APP", &EnvVars::from([("APP_X", "x")]));
+    assert!(value.is_some(), "{report}");
+}
+
 // ---- description ----
 
 #[derive(EnvStruct)]
@@ -77,6 +92,14 @@ struct Described {
     ///
     /// The second paragraph is dropped.
     two: String,
+    // what the compiler hands the derive for a `/** */` comment over several lines, and for
+    // one that starts with an empty `///` line: written as attributes, since rustfmt here
+    // rewrites such comments
+    #[doc = "\n     * A block comment\n     * loses its stars.\n     "]
+    block: String,
+    #[doc = ""]
+    #[doc = " Starts after an empty line."]
+    late: String,
     bare: String,
 }
 
@@ -92,6 +115,14 @@ fn a_doc_comment_gives_its_first_paragraph_as_one_line() {
     assert_eq!(
         entry(&entries, "APP_TWO").description.as_deref(),
         Some("Two lines joined by one space.")
+    );
+    assert_eq!(
+        entry(&entries, "APP_BLOCK").description.as_deref(),
+        Some("A block comment loses its stars.")
+    );
+    assert_eq!(
+        entry(&entries, "APP_LATE").description.as_deref(),
+        Some("Starts after an empty line.")
     );
     assert_eq!(entry(&entries, "APP_BARE").description, None);
 }
@@ -187,12 +218,4 @@ fn new_sets_required_from_the_default() {
     let set = EnvEntry::new("A", "u16", Some("7"));
     assert_eq!(set.default.as_deref(), Some("7"));
     assert!(!set.required);
-}
-
-#[test]
-fn usage_rows_split_the_five_columns() {
-    // catches the helper drifting from the table's column order: REQUIRED is the fourth cell
-    let rows = usage_rows(&Full::usage("APP"));
-    assert_eq!(rows[0][3], "yes");
-    assert_eq!(rows[0][4], "Port.");
 }

@@ -113,6 +113,7 @@ mod shadowed {
     /// A nested derived struct whose field takes a literal default.
     #[derive(EnvStruct, Debug, PartialEq)]
     pub struct Inner {
+        /// The description reaches the usage table under the shadowed names.
         #[env(default = 5)]
         pub port: u16,
     }

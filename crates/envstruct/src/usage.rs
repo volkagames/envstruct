@@ -36,8 +36,9 @@ pub struct EnvEntry {
     pub typ: String,
     /// The declared default, as written.
     pub default: Option<String>,
-    /// Whether the parse fails while this variable is unset: no default, and not inside an
-    /// `Option` or a map.
+    /// Whether the parse fails while this variable is unset and its section is on: no default,
+    /// and not inside an `Option` or an `EnvMap`. A field of a section a `gate` turns off is
+    /// still `true`: the operator who turns the section on has to set it.
     pub required: bool,
     /// The field's `///` doc comment, its first paragraph, as one line.
     pub description: Option<String>,

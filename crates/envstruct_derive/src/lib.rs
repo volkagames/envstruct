@@ -59,8 +59,9 @@ fn source_text(expr: &syn::Expr) -> String {
 }
 
 /// The field's description for the usage table, from its `#[doc = "..."]` attributes (what `///`
-/// produces): the lines up to the first empty one — the first paragraph — each trimmed, joined
-/// by one space. `None` when the field has no comment or the paragraph is empty.
+/// produces): the lines up to the first empty one after the text starts — the first paragraph —
+/// each trimmed, joined by one space; a `/** */` comment's lines lose their leading `*`. `None`
+/// when the field has no comment or the paragraph is empty.
 fn doc_description(attrs: &[syn::Attribute]) -> Option<String> {
     let mut lines: Vec<String> = Vec::new();
     for attr in attrs.iter().filter(|attr| attr.path().is_ident("doc")) {
@@ -73,14 +74,23 @@ fn doc_description(attrs: &[syn::Attribute]) -> Option<String> {
         let syn::Lit::Str(text) = &literal.lit else {
             continue;
         };
-        // a block comment arrives as one attribute holding several lines; an empty `///` line
-        // is an attribute of no text at all, so split on newlines rather than iterate them
-        for line in text.value().split('\n') {
+        // a block comment arrives raw, as one attribute holding several lines, each usually led
+        // by `*`; an empty `///` line is an attribute of no text at all, so split on newlines
+        // rather than iterate them, and skip the empty lines before the text starts
+        let text = text.value();
+        let block = text.contains('\n');
+        for line in text.split('\n') {
             let line = line.trim();
-            if line.is_empty() {
+            let line = match line.strip_prefix('*') {
+                Some(rest) if block => rest.trim(),
+                _ => line,
+            };
+            if line.is_empty() && !lines.is_empty() {
                 return make_description(lines);
             }
-            lines.push(line.to_owned());
+            if !line.is_empty() {
+                lines.push(line.to_owned());
+            }
         }
     }
     make_description(lines)
