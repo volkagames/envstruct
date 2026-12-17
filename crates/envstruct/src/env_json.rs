@@ -26,6 +26,34 @@ use crate::*;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EnvJson<T: for<'a> serde::de::Deserialize<'a>>(T);
 
+/// Implementation of the inherent accessors of EnvJson
+impl<T: for<'a> serde::de::Deserialize<'a>> EnvJson<T> {
+    /// The deserialized value, out of its wrapper.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use envstruct::prelude::*;
+    ///
+    /// #[derive(serde::Deserialize)]
+    /// struct Limits {
+    ///     rps: u32,
+    /// }
+    ///
+    /// #[derive(EnvStruct)]
+    /// struct Config {
+    ///     limits: EnvJson<Limits>,
+    /// }
+    ///
+    /// let config = Config::from_vars([("LIMITS", r#"{"rps": 10}"#)]).unwrap();
+    /// let limits = config.limits.into_inner();
+    /// assert_eq!(limits.rps, 10);
+    /// ```
+    pub fn into_inner(self) -> T {
+        self.0
+    }
+}
+
 /// Implementation of EnvParsePrimitive for EnvJson
 impl<T: for<'a> serde::de::Deserialize<'a>> EnvParsePrimitive for EnvJson<T> {
     /// Parses a JSON string into an EnvJson instance

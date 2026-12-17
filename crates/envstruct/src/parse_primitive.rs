@@ -1,6 +1,6 @@
 use crate::*;
 use pastey::paste;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 /// A trait for parsing environment variables into primitive types.
 ///
@@ -56,7 +56,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 /// let config = Config::from_vars([
 ///     ("PORTS", "80,443"),
 ///     ("LIMITS", "a=1;b=2"),
-///     ("TAGS", "x;y"), // lists split on `,`, maps and sets on `;`
+///     ("TAGS", "x,y"), // lists and sets split on `,`, maps on `;`
 ///     ("DEBUG", "true"),
 /// ])
 /// .unwrap();
@@ -263,8 +263,28 @@ macro_rules! implement_primitive {
     };
 }
 
-implement_primitive!(bool); // "true" | "false"
+impl EnvParsePrimitive for bool {
+    fn parse(val: &str) -> Result<Self, BoxError> {
+        // k8s and compose pass `1` and `TRUE`, so the words, the digits and any case are accepted
+        const TRUE_WORDS: [&str; 4] = ["true", "1", "yes", "on"];
+        const FALSE_WORDS: [&str; 4] = ["false", "0", "no", "off"];
+        let word = val.trim();
+        for accepted in TRUE_WORDS {
+            if word.eq_ignore_ascii_case(accepted) {
+                return Ok(true);
+            }
+        }
+        for accepted in FALSE_WORDS {
+            if word.eq_ignore_ascii_case(accepted) {
+                return Ok(false);
+            }
+        }
+        Err(format!("`{val}` is not a boolean: expected true/false, 1/0, yes/no or on/off").into())
+    }
+}
+
 implement_primitive!(usize);
+implement_primitive!(isize);
 implement_primitive!(char);
 implement_primitive!(u8);
 implement_primitive!(u16);
@@ -282,6 +302,13 @@ implement_primitive!(f32);
 implement_primitive!(f64);
 
 implement_primitive!(std::path::PathBuf);
+
+implement_primitive!(std::net::IpAddr);
+implement_primitive!(std::net::Ipv4Addr);
+implement_primitive!(std::net::Ipv6Addr);
+implement_primitive!(std::net::SocketAddr);
+implement_primitive!(std::net::SocketAddrV4);
+implement_primitive!(std::net::SocketAddrV6);
 
 #[cfg(feature = "serde_json")]
 implement_primitive!(serde_json::Value);
@@ -412,12 +439,113 @@ impl EnvParsePrimitive for jiff::SignedDuration {
     }
 }
 
+/// The units of a duration and the nanoseconds each holds. Longest names first: a scanner must not
+/// read the `m` of `ms` as minutes. The micro sign (U+00B5) and the Greek mu (U+03BC) look the
+/// same, so both spell microseconds.
+const DURATION_UNITS: [(&str, u128); 9] = [
+    ("µs", 1_000),
+    ("μs", 1_000),
+    ("ns", 1),
+    ("us", 1_000),
+    ("ms", 1_000_000),
+    ("s", 1_000_000_000),
+    ("m", 60_000_000_000),
+    ("h", 3_600_000_000_000),
+    ("d", 86_400_000_000_000),
+];
+
+/// The most fraction digits a group keeps: a nanosecond of a day is 14 digits, so more change
+/// nothing.
+const DURATION_FRACTION_DIGITS: usize = 18;
+
+fn duration_error(val: &str) -> BoxError {
+    format!(
+        "`{val}` is not a duration: expected seconds (`90`) or a number with a unit (`30s`, `1h30m`, `250ms`)"
+    )
+    .into()
+}
+
+/// A leading number, ASCII digits with an optional `.digits`, as its whole part and its fraction
+/// digits, and the text after it. A `.` with no digit behind it is not part of the number.
+fn duration_number(val: &str) -> Option<(&str, &str, &str)> {
+    let whole_end = val.find(|c: char| !c.is_ascii_digit()).unwrap_or(val.len());
+    if whole_end == 0 {
+        return None;
+    }
+    let (whole, tail) = val.split_at(whole_end);
+    let Some(after_dot) = tail.strip_prefix('.') else {
+        return Some((whole, "", tail));
+    };
+    let fraction_end = after_dot
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(after_dot.len());
+    if fraction_end == 0 {
+        return None;
+    }
+    let (fraction, tail) = after_dot.split_at(fraction_end);
+    Some((whole, fraction, tail))
+}
+
+/// The nanoseconds of a leading unit and the text after it.
+fn duration_unit(val: &str) -> Option<(u128, &str)> {
+    DURATION_UNITS
+        .iter()
+        .find_map(|(name, nanos)| val.strip_prefix(name).map(|tail| (*nanos, tail)))
+}
+
+/// The nanoseconds of `whole.fraction` units of `unit` nanoseconds each, exact down to a
+/// nanosecond, the rest dropped; `None` past `u128`.
+fn duration_group(whole: &str, fraction: &str, unit: u128) -> Option<u128> {
+    let whole = whole.parse::<u128>().ok()?.checked_mul(unit)?;
+    let fraction = fraction.get(..DURATION_FRACTION_DIGITS).unwrap_or(fraction);
+    if fraction.is_empty() {
+        return Some(whole);
+    }
+    let scale = 10u128.checked_pow(u32::try_from(fraction.len()).ok()?)?;
+    let part = fraction.parse::<u128>().ok()?.checked_mul(unit)? / scale;
+    whole.checked_add(part)
+}
+
+/// Seconds (`90`, any number `f64` reads) or one or more `<number><unit>` groups (`30s`, `1h30m`,
+/// `250ms`), whitespace allowed between the groups and between a number and its unit. Groups add
+/// up in whole nanoseconds, so `1h30m` is exact.
+fn parse_duration(val: &str) -> Result<std::time::Duration, BoxError> {
+    let trimmed = val.trim();
+    let seconds = trimmed.parse::<f64>();
+    if let Ok(seconds) = seconds {
+        // a bare number is seconds, as before units; `try_from_secs_f64` refuses what would panic
+        return std::time::Duration::try_from_secs_f64(seconds).map_err(|_| duration_error(val));
+    }
+
+    let mut total: u128 = 0;
+    let mut rest = trimmed;
+    while !rest.is_empty() {
+        let Some((whole, fraction, tail)) = duration_number(rest) else {
+            return Err(duration_error(val));
+        };
+        let Some((unit, tail)) = duration_unit(tail.trim_start()) else {
+            return Err(duration_error(val));
+        };
+        let group = duration_group(whole, fraction, unit);
+        let Some(sum) = group.and_then(|group| total.checked_add(group)) else {
+            return Err(duration_error(val));
+        };
+        total = sum;
+        rest = tail.trim_start();
+    }
+
+    // an empty value has no group, and `f64` refused it above
+    if trimmed.is_empty() {
+        return Err(duration_error(val));
+    }
+    let secs = u64::try_from(total / 1_000_000_000).map_err(|_| duration_error(val))?;
+    let nanos = u32::try_from(total % 1_000_000_000).map_err(|_| duration_error(val))?;
+    Ok(std::time::Duration::new(secs, nanos))
+}
+
 impl EnvParsePrimitive for std::time::Duration {
     fn parse(val: &str) -> Result<Self, BoxError> {
-        // `from_secs_f64` panics on negative, non-finite or overflowing values
-        Ok(std::time::Duration::try_from_secs_f64(
-            val.trim().parse::<f64>()?,
-        )?)
+        parse_duration(val)
     }
 }
 
@@ -427,13 +555,34 @@ impl EnvParsePrimitive for String {
     }
 }
 
+impl EnvParsePrimitive for std::ffi::OsString {
+    fn parse(val: &str) -> Result<Self, BoxError> {
+        let text = <String as EnvParsePrimitive>::parse(val)?;
+        Ok(text.into())
+    }
+}
+
+/// The items of a comma-separated list, empty ones dropped.
+fn items_of(val: &str) -> impl Iterator<Item = &str> {
+    val.split(',').map(|s| s.trim()).filter(|s| !s.is_empty())
+}
+
 impl<V: EnvParsePrimitive> EnvParsePrimitive for Vec<V> {
     fn parse(val: &str) -> Result<Self, BoxError> {
-        val.split(',')
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
+        items_of(val)
             .map(|s| V::parse(s))
             .collect::<Result<Vec<_>, _>>()
+    }
+}
+
+impl<V> EnvParsePrimitive for VecDeque<V>
+where
+    V: EnvParsePrimitive,
+{
+    fn parse(val: &str) -> Result<Self, BoxError> {
+        items_of(val)
+            .map(|s| V::parse(s))
+            .collect::<Result<Self, _>>()
     }
 }
 
@@ -502,13 +651,20 @@ where
     V: EnvParsePrimitive + std::hash::Hash + std::cmp::Eq,
 {
     fn parse(val: &str) -> Result<Self, BoxError> {
-        let v = val
-            .split(';')
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .map(|value| V::parse(value))
-            .collect::<Result<HashSet<_>, _>>()?;
-        Ok(v)
+        items_of(val)
+            .map(|s| V::parse(s))
+            .collect::<Result<Self, _>>()
+    }
+}
+
+impl<V> EnvParsePrimitive for BTreeSet<V>
+where
+    V: EnvParsePrimitive + std::cmp::Ord,
+{
+    fn parse(val: &str) -> Result<Self, BoxError> {
+        items_of(val)
+            .map(|s| V::parse(s))
+            .collect::<Result<Self, _>>()
     }
 }
 

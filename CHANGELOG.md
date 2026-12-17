@@ -31,6 +31,8 @@
   "Environment variable `NAME` is not valid unicode" instead of calling the name a value.
 - The `env_uppercase` feature is gone. Names were always uppercased, with or without it; a
   `features = [...]` list that names it no longer builds: remove it.
+- `HashSet` splits its items on `,`, as `Vec` does, instead of `;`: a set read from `a;b` is now one
+  item. Maps still split entries on `;`.
 
 ### Added
 
@@ -65,6 +67,10 @@ still stop at the first failure and run no `refine` and no `gate`.
 - `#[env(from_str)]` reads a field of any type that implements `FromStr`; `WithFromStr<T>` is the
   same parser for `with`.
 - The derive compiles without the prelude: `use envstruct::EnvStruct;` is enough to derive it.
+- `std::time::Duration` takes units (`30s`, `1h30m`, `250ms`); a bare number is still seconds.
+- `bool` takes `1/0`, `yes/no` and `on/off`, in any case.
+- `isize`, `BTreeSet`, `VecDeque`, `OsString` (a valid unicode value) and the `std::net` addresses
+  parse; `EnvJson::into_inner`.
 
 `#[env(secret)]` marks a field whose variables hold secrets, in both parses. Their values are shown
 nowhere the library shows a value: not in errors, not in issues, not in the usage table. What the
