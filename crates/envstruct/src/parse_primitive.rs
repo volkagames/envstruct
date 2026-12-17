@@ -3,6 +3,104 @@ use pastey::paste;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// A trait for parsing environment variables into primitive types.
+///
+/// # Examples
+///
+/// ## A type of your own
+///
+/// ```
+/// use envstruct::prelude::*;
+///
+/// struct Percent(u8);
+///
+/// impl EnvParsePrimitive for Percent {
+///     fn parse(val: &str) -> Result<Self, BoxError> {
+///         let n: u8 = val.trim().trim_end_matches('%').parse()?;
+///         if n > 100 {
+///             return Err("above 100".into());
+///         }
+///         Ok(Percent(n))
+///     }
+/// }
+///
+/// #[derive(EnvStruct)]
+/// struct Config {
+///     #[env(default = "50%")]
+///     load: Percent,
+/// }
+///
+/// // an unset variable takes the declared default through `parse` too
+/// let config = Config::from_vars::<&str, &str>([]).unwrap();
+/// assert_eq!(config.load.0, 50);
+///
+/// // a value the parser refuses is a parse error on the variable
+/// let parsed = Config::from_vars([("LOAD", "120%")]);
+/// assert!(matches!(parsed, Err(EnvStructError::ParseEnvError { .. })));
+/// ```
+///
+/// ## Built-in formats
+///
+/// ```
+/// use envstruct::prelude::*;
+/// use std::collections::{BTreeMap, HashSet};
+///
+/// #[derive(EnvStruct)]
+/// struct Config {
+///     ports: Vec<u16>,
+///     limits: BTreeMap<String, u32>,
+///     tags: HashSet<String>,
+///     debug: bool,
+///     retries: Option<u8>,
+/// }
+///
+/// let config = Config::from_vars([
+///     ("PORTS", "80,443"),
+///     ("LIMITS", "a=1;b=2"),
+///     ("TAGS", "x;y"), // lists split on `,`, maps and sets on `;`
+///     ("DEBUG", "true"),
+/// ])
+/// .unwrap();
+/// assert_eq!(config.ports, vec![80, 443]);
+/// assert_eq!(config.limits, BTreeMap::from([("a".into(), 1), ("b".into(), 2)]));
+/// assert_eq!(config.tags, HashSet::from(["x".to_owned(), "y".to_owned()]));
+/// assert!(config.debug);
+/// // an unset `Option` field is `None`
+/// assert_eq!(config.retries, None);
+/// ```
+///
+/// ## An enum
+///
+/// The derive on an enum reads its value with its own `std::str::FromStr`.
+///
+/// ```
+/// use envstruct::prelude::*;
+///
+/// #[derive(EnvStruct, Debug, PartialEq)]
+/// enum Mode {
+///     Local,
+///     Remote,
+/// }
+///
+/// impl std::str::FromStr for Mode {
+///     type Err = String;
+///
+///     fn from_str(val: &str) -> Result<Self, Self::Err> {
+///         match val {
+///             "local" => Ok(Self::Local),
+///             "remote" => Ok(Self::Remote),
+///             other => Err(format!("unknown mode `{other}`")),
+///         }
+///     }
+/// }
+///
+/// #[derive(EnvStruct)]
+/// struct Config {
+///     mode: Mode,
+/// }
+///
+/// let config = Config::from_vars([("MODE", "remote")]).unwrap();
+/// assert_eq!(config.mode, Mode::Remote);
+/// ```
 pub trait EnvParsePrimitive {
     /// Parses a string value into the implementing type.
     ///

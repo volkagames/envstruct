@@ -6,6 +6,31 @@ pub type BoxError = Box<dyn std::error::Error + Send + Sync + 'static>;
 const CAPTION: &str = "Configuration from environment variables failed";
 
 /// Represents errors that can occur while processing environment variables.
+///
+/// # Examples
+///
+/// ```
+/// use envstruct::prelude::*;
+///
+/// #[derive(EnvStruct, Debug)]
+/// struct Config {
+///     port: u16,
+/// }
+///
+/// let err = Config::with_prefix_from_vars("APP", [("APP_PORT", "http")]).unwrap_err();
+/// match &err {
+///     // the failed variable is named with its value and the parser's reason
+///     EnvStructError::ParseEnvError { var_name, var_value, .. } => {
+///         assert_eq!(var_name, "APP_PORT");
+///         assert_eq!(var_value, "http");
+///     }
+///     _ => panic!("a bad value is reported as a parse error"),
+/// }
+/// assert_eq!(
+///     err.to_string(),
+///     "Configuration from environment variables failed. `APP_PORT` unable to parse value `http`, invalid digit found in string"
+/// );
+/// ```
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum EnvStructError {

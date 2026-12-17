@@ -34,6 +34,30 @@ pub trait EnvStructUsage: EnvParseNested {
     /// # Arguments
     ///
     /// * `prefix` - A string slice that holds the prefix to be used for the environment variables.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use envstruct::prelude::*;
+    ///
+    /// #[derive(EnvStruct)]
+    /// struct Config {
+    ///     #[env(default = 8080)]
+    ///     port: u16,
+    ///     host: String,
+    /// }
+    ///
+    /// let usage = Config::usage_with_prefix("APP").unwrap();
+    /// assert_eq!(
+    ///     usage,
+    ///     concat!(
+    ///         " NAME     | TYPE   | DEFAULT\n",
+    ///         "----------+--------+---------\n",
+    ///         " APP_PORT | u16    | \"8080\"\n",
+    ///         " APP_HOST | String |\n",
+    ///     ),
+    /// );
+    /// ```
     fn usage_with_prefix(prefix: impl AsRef<str>) -> Result<String, EnvStructError> {
         let mut rows = vec![HEADERS.map(String::from)];
         for entry in Self::get_env_entries(prefix, None)? {

@@ -5,6 +5,27 @@ use crate::*;
 /// A wrapper struct that provides JSON parsing functionality for a given type `T`.
 ///
 /// `T` must implement the `serde::de::Deserialize` trait.
+///
+/// # Examples
+///
+/// ```
+/// use envstruct::prelude::*;
+///
+/// #[derive(serde::Deserialize)]
+/// struct Limits {
+///     rps: u32,
+/// }
+///
+/// #[derive(EnvStruct)]
+/// struct Config {
+///     // unlike `EnvJson`, the field keeps the user's own type: a plain `Limits`
+///     #[env(with = WithJson::<Limits>)]
+///     limits: Limits,
+/// }
+///
+/// let config = Config::from_vars([("LIMITS", r#"{"rps": 10}"#)]).unwrap();
+/// assert_eq!(config.limits.rps, 10);
+/// ```
 pub struct WithJson<T: for<'a> serde::de::Deserialize<'a>>(T);
 
 impl<T: for<'a> serde::de::Deserialize<'a>> WithJson<T> {
