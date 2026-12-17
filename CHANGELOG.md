@@ -27,7 +27,7 @@ compile error shows up at build time; a runtime change builds and behaves differ
 | `HashSet` split on `;` | split on `,`, as `Vec` | runtime change: write the set's items with `,`, or give `sep = ";"` |
 | an empty value (`NAME=`) was a value | counts as unset | runtime change: an `Option<String>` is `None`, a required field is `missing`; set a value or a default |
 | code that downcasts the `source()` of a non-zero integer's or a map's error to the crate's own error | std's `ParseIntError`, or a plain message for a map entry without `=` | runtime change: downcast to the new types |
-| `EnvEntry { .. }` literals | `EnvEntry` is `#[non_exhaustive]`, with `required` and `description` | compile error: build it with `EnvEntry::new` and set those fields |
+| `EnvEntry { .. }` literals | `EnvEntry` is `#[non_exhaustive]`, with `required`, `description` and `shared` | compile error: build it with `EnvEntry::new` and set those fields |
 
 ### Breaking
 
@@ -90,7 +90,7 @@ compile error shows up at build time; a runtime change builds and behaves differ
   `NAME=` was `Some("")` and is now `None`; a required `String` or `Vec` read from `NAME=` was empty and
   is now `missing`, whose issue says "is not set or is empty". A nested `Option<Struct>` whose
   variables are all empty is `None`, and `unknown_vars` does not list a variable left empty.
-- `EnvEntry` is `#[non_exhaustive]` and gains the fields `required` and `description`: a
+- `EnvEntry` is `#[non_exhaustive]` and gains the fields `required`, `description` and `shared`: a
   `get_env_entries` of your own builds its entries with `EnvEntry::new` and sets those fields;
   an `EnvEntry { .. }` literal no longer compiles.
 
@@ -162,7 +162,8 @@ compile error shows up at build time; a runtime change builds and behaves differ
   Write `Secret<Vec<T>>`, not `Vec<Secret<T>>`: the list's own value shows where the list does not
   parse.
 - A variable two fields read is now reported once as a `shared` warning naming it; the parse itself
-  succeeds, so `from_env` and `from_vars` drop it.
+  succeeds, so `from_env` and `from_vars` drop it. `#[env(shared)]` on a field that reads the variable
+  on purpose leaves it out of the count.
 - The `missing` issue of a present nested `Option<Struct>` says which variable made the section required:
   `` `APP_DB_HOST` is not set or is empty: required because `APP_DB_PORT` is set ``.
 - The usage table gains the `REQUIRED` and `DESCRIPTION` columns. REQUIRED is `yes` for every

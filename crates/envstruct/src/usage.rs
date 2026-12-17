@@ -42,6 +42,9 @@ pub struct EnvEntry {
     pub required: bool,
     /// The field's `///` doc comment, its first paragraph, as one line.
     pub description: Option<String>,
+    /// The field is marked `#[env(shared)]`: it reads this variable on purpose together with
+    /// another field, so it does not count towards a `shared` warning.
+    pub shared: bool,
 }
 
 impl EnvEntry {
@@ -53,6 +56,7 @@ impl EnvEntry {
             required: default.is_none(),
             default: default.map(|v| v.to_string()),
             description: None,
+            shared: false,
         }
     }
 }
@@ -65,6 +69,19 @@ pub fn secret_entries(entries: Vec<EnvEntry>) -> Vec<EnvEntry> {
         .into_iter()
         .map(|entry| EnvEntry {
             default: entry.default.map(|_| SECRET_VALUE.to_owned()),
+            ..entry
+        })
+        .collect()
+}
+
+/// The entries of a `#[env(shared)]` field: none counts towards a `shared` warning. Called by
+/// the derive.
+#[doc(hidden)]
+pub fn shared_entries(entries: Vec<EnvEntry>) -> Vec<EnvEntry> {
+    entries
+        .into_iter()
+        .map(|entry| EnvEntry {
+            shared: true,
             ..entry
         })
         .collect()

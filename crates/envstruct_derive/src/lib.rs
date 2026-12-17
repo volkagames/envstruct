@@ -309,6 +309,10 @@ struct EnvStructFieldReceiver {
     /// or the usage table.
     #[darling(default)]
     secret: bool,
+    /// The field reads a variable another field reads too, on purpose: its variables count
+    /// towards no `shared` warning.
+    #[darling(default)]
+    shared: bool,
     /// The variable's whole name, read as written: no prefix, the case kept. On a nested struct or
     /// a map, the prefix its variables are read under.
     var: Option<SpannedValue<String>>,
@@ -433,9 +437,16 @@ impl EnvStructFieldReceiver {
                 __envstruct_entries
             }}
         };
-        if self.is_secret() {
+        let entries = if self.is_secret() {
             quote_spanned! {self.ty.span() =>
                 ::envstruct::secret_entries(#entries)
+            }
+        } else {
+            entries
+        };
+        if self.shared {
+            quote_spanned! {self.ty.span() =>
+                ::envstruct::shared_entries(#entries)
             }
         } else {
             entries

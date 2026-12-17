@@ -172,6 +172,8 @@ mod shadowed {
         pub word: ::std::string::String,
         #[env(sep = "|", default = "x|y")]
         pub items: ::std::vec::Vec<::std::string::String>,
+        #[env(shared, name = "name")]
+        pub name_again: ::std::string::String,
     }
 
     /// A `parse_with` function whose types are named in full, the prelude being shadowed here.

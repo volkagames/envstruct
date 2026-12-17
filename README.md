@@ -296,7 +296,7 @@ An issue names its variable (`var()`), a `code()`, a `severity()`, the `value()`
 | `DuplicateKey { first }` | `duplicate_key` | error | gives the same map key as `first` |
 | `Unknown` | `unknown` | warning | is under the namespace, and no field reads it (`unknown_vars`) |
 | `Ignored { without }` | `ignored` | warning | has no effect while `without` is not set: an application records it with `Issue::ignored(var, without)` |
-| `Shared` | `shared` | warning | is read by more than one field |
+| `Shared` | `shared` | warning | is read by more than one field not marked `#[env(shared)]` |
 | `Custom(word)` | the word | as recorded | an issue of the application's own |
 
 `Code` and `Severity` are `#[non_exhaustive]`: a `match` on them needs a `_` arm (see [Versions](#versions)).
@@ -385,6 +385,7 @@ assert_eq!(config.labels.get("team"), None); // the case of the name
 - `gate`: The field switches its struct off; see "Switches and checks".
 - `refine` (on the struct): A check across fields, run on every parse; see "Switches and checks".
 - `secret`: The field's variables hold secrets: their values are shown nowhere; see "Secret variables".
+- `shared`: The field reads a variable another field reads too, on purpose (the raw text of a switch, say), so its variables count towards no `shared` warning. Two other fields that read the same variable are still reported.
 - `with`: Custom parser for a field; see "A parser of your own".
 - `from_str`: Reads the field through its `std::str::FromStr`, for a type the crate does not parse itself (`SocketAddr`, a type of another crate). Not for an `Option`; write a parser of your own for that.
 

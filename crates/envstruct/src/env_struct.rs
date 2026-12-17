@@ -140,12 +140,10 @@ pub trait EnvStruct: EnvParseNested {
     {
         let prefix = prefix.as_ref();
         let mut sink = IssueSink::new();
-        let listed: Vec<String> = Self::get_env_entries(prefix, None)
-            .into_iter()
-            .map(|entry| entry.name)
-            .collect();
+        let entries = Self::get_env_entries(prefix, None);
         // a variable two fields read is one name held more than once by the listing
-        let shared = shared_names(&listed);
+        let shared = shared_names(&entries);
+        let listed: Vec<String> = entries.into_iter().map(|entry| entry.name).collect();
         sink.set_listed(listed);
         for name in shared {
             sink.push(Issue::warning(name, Code::Shared));
@@ -231,13 +229,15 @@ pub trait EnvStruct: EnvParseNested {
 
 impl<T: EnvParseNested> EnvStruct for T {}
 
-/// The plain variable names `listed` holds more than once, each once and in the order first
+/// The plain variable names `entries` holds more than once, each once and in the order first
 /// listed: a map's `PREFIX_*` reads a whole prefix, so it is never named here, and a name under
 /// one map's prefix beside the map is read by the map too but is not compared with the pattern.
-fn shared_names(listed: &[String]) -> Vec<String> {
+/// An entry of a `#[env(shared)]` field is not counted: it reads the name on purpose.
+fn shared_names(entries: &[EnvEntry]) -> Vec<String> {
     let mut seen: Vec<&str> = Vec::new();
     let mut shared: Vec<&str> = Vec::new();
-    for name in listed.iter().map(String::as_str) {
+    let counted = entries.iter().filter(|entry| !entry.shared);
+    for name in counted.map(|entry| entry.name.as_str()) {
         if name.ends_with('*') || !seen.contains(&name) {
             seen.push(name);
             continue;

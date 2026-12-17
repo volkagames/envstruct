@@ -214,3 +214,63 @@ fn the_explanation_names_the_lowest_set_variable() {
         Some("required because `APP_SRV_HOST` is set")
     );
 }
+
+// catches: `#[env(shared)]` not silencing the warning for a variable read on purpose, or
+// silencing it while two other fields not marked still read the variable
+#[derive(EnvStruct, Debug)]
+struct Mailer {
+    #[env(flatten, gate)]
+    enabled: Option<bool>, // APP_MAIL
+    host: Option<String>,
+}
+
+#[derive(EnvStruct, Debug)]
+struct OnPurpose {
+    mail: Mailer,
+    // the switch's raw text, read on purpose next to the switch
+    #[env(shared, name = "mail")]
+    mail_raw: Option<String>,
+}
+
+#[derive(EnvStruct, Debug)]
+struct ThreeReaders {
+    port: u16,
+    #[env(name = "port")]
+    again: u16,
+    #[env(shared, name = "port")]
+    marked: u16,
+}
+
+#[test]
+fn a_field_marked_shared_counts_towards_no_shared_warning() {
+    let vars = EnvVars::from([("APP_MAIL", "true"), ("APP_PORT", "1")]);
+    let (value, report) = OnPurpose::parse("APP", &vars);
+    assert!(report.is_empty(), "{report}");
+    assert_eq!(value.expect("no errors").mail_raw.as_deref(), Some("true"));
+
+    // two fields not marked still read `APP_PORT`: the mark covers only its own field
+    let (value, report) = ThreeReaders::parse("APP", &vars);
+    assert!(value.is_some());
+    let found: Vec<(&str, &str)> = report
+        .iter()
+        .map(|issue| (issue.var(), issue.code().as_str()))
+        .collect();
+    assert_eq!(found, [("APP_PORT", "shared")]);
+}
+
+#[test]
+fn the_entries_of_a_marked_field_say_so() {
+    let entries = OnPurpose::get_env_entries("APP", None);
+    let marked: Vec<(&str, bool)> = entries
+        .iter()
+        .map(|entry| (entry.name.as_str(), entry.shared))
+        .collect();
+    assert_eq!(
+        marked,
+        [
+            ("APP_MAIL", false),
+            ("APP_MAIL_HOST", false),
+            ("APP_MAIL", true)
+        ]
+    );
+}
