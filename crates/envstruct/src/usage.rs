@@ -3,9 +3,34 @@ use crate::*;
 const HEADERS: [&str; 3] = ["NAME", "TYPE", "DEFAULT"];
 
 /// Represents an environment variable entry with its name, type, and optional default value.
+///
+/// # Examples
+///
+/// ```
+/// use envstruct::prelude::*;
+///
+/// #[derive(EnvStruct)]
+/// struct Config {
+///     #[env(default = 8080)]
+///     port: u16,
+///     host: String,
+/// }
+///
+/// // a `.env` template: `NAME=default`, empty where an entry has no default
+/// let template = Config::get_env_entries("APP", None)
+///     .unwrap()
+///     .into_iter()
+///     .map(|entry| format!("{}={}", entry.name, entry.default.unwrap_or_default()))
+///     .collect::<Vec<_>>()
+///     .join("\n");
+/// assert_eq!(template, "APP_PORT=8080\nAPP_HOST=");
+/// ```
 pub struct EnvEntry {
+    /// The full name of the variable, or a map's `PREFIX_*` pattern.
     pub name: String,
+    /// The name of the field's type, for display only: its form is not stable.
     pub typ: String,
+    /// The declared default, as written.
     pub default: Option<String>,
 }
 
@@ -25,6 +50,29 @@ pub fn secret_entries(entries: Vec<EnvEntry>) -> Vec<EnvEntry> {
 /// A trait for generating usage information for environment variables.
 pub trait EnvStructUsage: EnvParseNested {
     /// Generates a usage table for environment variables without any prefix.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use envstruct::prelude::*;
+    ///
+    /// #[derive(EnvStruct)]
+    /// struct Config {
+    ///     #[env(default = 8080)]
+    ///     port: u16,
+    ///     host: String,
+    /// }
+    ///
+    /// assert_eq!(
+    ///     Config::usage().unwrap(),
+    ///     concat!(
+    ///         " NAME | TYPE   | DEFAULT\n",
+    ///         "------+--------+---------\n",
+    ///         " PORT | u16    | \"8080\"\n",
+    ///         " HOST | String |\n",
+    ///     ),
+    /// );
+    /// ```
     fn usage() -> Result<String, EnvStructError> {
         Self::usage_with_prefix("")
     }

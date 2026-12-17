@@ -89,6 +89,27 @@ pub enum EnvStructError {
 
 /// Stands for the value of a `#[env(secret)]` variable wherever the value would be shown: an
 /// error, an issue, the usage table.
+///
+/// # Examples
+///
+/// ```
+/// use envstruct::prelude::*;
+///
+/// #[derive(EnvStruct)]
+/// struct Config {
+///     #[env(secret)]
+///     pin: u32,
+/// }
+///
+/// let Err(err) = Config::from_vars([("PIN", "hunter2")]) else {
+///     panic!("`hunter2` does not parse as a number");
+/// };
+/// assert!(matches!(
+///     &err,
+///     EnvStructError::ParseEnvError { var_value, .. } if var_value == SECRET_VALUE
+/// ));
+/// assert!(!err.to_string().contains("hunter2"));
+/// ```
 pub const SECRET_VALUE: &str = "<secret>";
 
 impl EnvStructError {

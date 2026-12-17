@@ -1364,3 +1364,31 @@ fn a_switch_another_field_still_on_reads_keeps_the_prefix_an_error() {
         ]
     );
 }
+
+#[derive(EnvStruct, Debug)]
+struct Quota {
+    #[env(gate)]
+    enabled: bool,
+    limits: EnvJson<Vec<u16>>,
+}
+
+#[derive(EnvStruct, Debug)]
+struct QuotaRoot {
+    quota: Quota,
+}
+
+#[test]
+fn a_json_field_without_a_default_stands_in_a_section_off() {
+    // catches: `EnvJson` without `Default`, which a field of a gated section with no declared
+    // default needs for its stand-in; this test then does not compile
+    let vars = EnvVars::from([("APP_QUOTA_ENABLED", "false"), ("APP_QUOTA_LIMITS", "[x]")]);
+    let (value, issues) = QuotaRoot::safe_parse(&vars, "APP");
+    assert_eq!(
+        value.map(|root| root.quota.limits),
+        Some(EnvJson::default())
+    );
+    assert_eq!(
+        summary(&issues),
+        vec![issue("APP_QUOTA_LIMITS", "invalid", Severity::Warning)]
+    );
+}
