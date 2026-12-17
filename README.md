@@ -11,6 +11,8 @@ Add the following to your Cargo.toml:
 envstruct = "3.0"
 ```
 
+EnvStruct needs Rust 1.88 or newer.
+
 ```rust
 use envstruct::prelude::*;
 
@@ -46,11 +48,9 @@ pub struct DB {
 fn main() -> Result<(), envstruct::EnvStructError> {
     let config = Config::with_prefix("MY_APP")?;
     println!("{:#?}", config);
-    println!("{}", Config::usage("MY_APP")?);
+    println!("{}", Config::usage_with_prefix("MY_APP")?);
     Ok(())
 }
-
-
 ```
 
 ## Testing
@@ -58,24 +58,40 @@ fn main() -> Result<(), envstruct::EnvStructError> {
 Setting process variables with `std::env::set_var` is `unsafe` since Rust 2024 and races between tests. Parse a fixed set of variables instead; nothing outside the set is read:
 
 ```rust
-let config = Config::with_prefix_from_vars("MY_APP", [
-    ("MY_APP_DB_DSN", "postgres://localhost"),
-    ("MY_APP_DB_SECRET", "secret"),
-])?;
+use envstruct::prelude::*;
+
+#[derive(EnvStruct, Debug)]
+pub struct Db {
+    pub dsn: String,
+    pub secret: String,
+}
+
+fn main() -> Result<(), envstruct::EnvStructError> {
+    let db = Db::with_prefix_from_vars("MY_APP_DB", [
+        ("MY_APP_DB_DSN", "postgres://localhost"),
+        ("MY_APP_DB_SECRET", "secret"),
+    ])?;
+    assert_eq!(db.dsn, "postgres://localhost");
+    Ok(())
+}
 ```
 
-`Config::from_vars(...)` does the same without a prefix. To reuse one set across calls, build an `EnvVars` and call `Config::parse_from_env_vars(&vars, "MY_APP", None)`.
+`Db::from_vars(...)` does the same without a prefix. To reuse one set across calls, build an `EnvVars` and call `Db::parse_from_env_vars(&vars, "MY_APP_DB", None)`. The `Debug` of an `EnvVars` shows the names of its variables, never their values.
 
 ## Collecting every issue
 
-`Config::safe_parse(&vars, "MY_APP")` reads every field instead of stopping at the first failure, and returns the value with every issue it found, like zod's `safeParse`. The value is `Some` only when no issue is an error. An issue names its variable, a stable `code()`, a `severity()` and the `value()` that does not parse. Its cause, `std::error::Error::source`, is the parser's own error, which may quote the value too.
+`Config::safe_parse(&vars, "MY_APP")` reads every field instead of stopping at the first failure, and returns the value with every issue it found, like zod's `safeParse`. The value is `Some` only when no issue is an error. An issue names its variable, a stable `code()`, a `severity()` and the `value()` it is about. Its cause, `std::error::Error::source`, is the parser's own error, which may quote the value too.
 
 ```rust
+use envstruct::prelude::*;
+
 fn refine_ftps(env: &Ftps, ctx: &mut RefineCtx<'_>) {
     if env.pasv_min > env.pasv_max {
         // MY_APP_FTPS_PASV_MIN; `None` only for a field the struct does not have
         let var = ctx.var("pasv_min").expect("Ftps has pasv_min");
-        ctx.push(BasicIssue::new(var, BasicCode::Invalid, Severity::Error));
+        let issue = BasicIssue::new(var, BasicCode::Rejected, Severity::Error)
+            .with_value(env.pasv_min.to_string());
+        ctx.push(issue);
     }
 }
 
@@ -90,10 +106,22 @@ pub struct Ftps {
     pub pasv_max: u16,
 }
 
+#[derive(EnvStruct, Debug)]
+pub struct Config {
+    pub port: u16,
+    pub ftps: Ftps,
+}
+
+let vars = EnvVars::from([("MY_APP_PORT", "http"), ("MY_APP_FTPS_PASV_MIN", "9")]);
 let (config, issues) = Config::safe_parse(&vars, "MY_APP");
+assert!(config.is_none());
 for issue in &issues {
+    // Error invalid: `MY_APP_PORT`: value `http` does not parse
+    // Error rejected: `MY_APP_FTPS_PASV_MIN`: value `9` is rejected
     eprintln!("{:?} {}: {issue}", issue.severity(), issue.code());
 }
+let codes: Vec<&str> = issues.iter().map(|issue| issue.code()).collect();
+assert_eq!(codes, ["invalid", "rejected"]);
 ```
 
 - `#[env(gate)]` marks a switch (`bool`, or `Option<bool>` where unset is on). While it is off nothing reads the section, so what is recorded while the section is parsed is switched off:
@@ -104,10 +132,15 @@ for issue in &issues {
   | a default that does not parse | stays an error: a fault of the program |
   | any other error, its own `refine`'s and the gates' included | a warning |
 
-  The struct is still built: a field that failed takes its declared default, else `Default::default()`, so a field of a gated struct without a default implements `Default`. A declared default that cannot build the field is an error, and so is a failure to list the section's variables. The checks of a struct a default builds report nothing: they would judge defaults.
-- `#[env(refine = path)]` runs `fn(&Self, &mut RefineCtx<'_>)` once every field of the struct parsed: checks across fields, which report through the context. With a field of its own that failed the check does not run, in a section switched off too. It still runs while a section below is off, which may then hold stand-ins: a check that reads such a section looks at its switch first, or it judges stand-ins and reports a false error. An error it records about a variable of a section switched off becomes a warning, unless another field reads the same variable; a map of the section reads every name under its prefix, so an error about such a name becomes one too. `ctx.var` takes a field, a dotted path for a field of a nested struct (`"ftps.port"`), and gives the variable it reads (for a nested struct or a map, the prefix it reads under), or `None` for a name the struct does not have: a mistake in the code, which `expect` turns into a panic the check's first run shows.
+  The struct is still built: a field that failed takes its declared default, else `Default::default()`, so a field of a gated struct without a default implements `Default`. A declared default that cannot build the field is an error, and so is a failure to list the section's variables. A derived struct reads no default of its own, so a `default` on a field that holds one fails its stand-in: leave it off such a field. The checks of a struct a default builds report nothing: they would judge defaults.
+- `#[env(refine = path)]` runs `fn(&Self, &mut RefineCtx<'_>)` once every field of the struct parsed: checks across fields, which report through the context. A value that parsed but that the check refuses is `BasicCode::Rejected`. With a field of its own that failed the check does not run, in a section switched off too. It still runs while a section below is off, which may then hold stand-ins: a check that reads such a section looks at its switch first, or it judges stand-ins and reports a false error.
+
+  An error the check records about a variable that only sections switched off read becomes a warning; one about a variable a field still on reads stays an error. The same holds for the prefix `ctx.var` gives for a map or a nested struct: the error becomes a warning when every name under the prefix is switched off.
+
+  `ctx.var` takes a field, a dotted path for a field of a nested struct (`"ftps.port"`), and gives the variable it reads (for a nested struct or a map, the prefix it reads under), or `None` for a name the struct does not have: a mistake in the code, which `expect` turns into a panic the check's first run shows.
 - `Issue` is a trait: an application records issues of its own type with `RefineCtx::push`. The library's own is `BasicIssue`.
 - `Config::unknown_vars(&vars, "MY_APP", "MY_APP_")` lists the variables under a namespace that no field reads.
+- An `IssueSink` serves one parse. It remembers the sections switched off, so a second parse recorded into the same sink would have its `refine` errors about those variables softened; `safe_parse` makes its own.
 
 The fail-fast `parse_from_env_vars`, `with_prefix` and `from_vars` keep their behaviour: they stop at the first failure and run no `refine` and no `gate`.
 
@@ -120,8 +153,11 @@ The fail-fast `parse_from_env_vars`, `with_prefix` and `from_vars` keep their be
 | `EnvStructError::ParseEnvError`, `ParseDefaultError` | `var_value` is `<secret>` (`SECRET_VALUE`); the parser's error, which may quote the value, is replaced | the value and the parser's error |
 | an issue of `safe_parse` | `value()` is `<secret>`; the cause is replaced the same way | the value and the parser's error |
 | the usage table | a default is shown as `"<secret>"` | the default |
+| the `Debug` of `EnvVars` | the name only | the name only |
 
-A variable not marked is shown everywhere, so mark every field that can hold a secret, and every field that reads the same variable: a variable read by any field not marked is shown. Inside a marked field every issue keeps only its variable, code and severity, and its text is the library's own, whoever records it, a parse type written by hand or a `refine` of a struct below the field included: an application's own message there is replaced too. An issue the `refine` of an enclosing struct records holds whatever the check puts in it, and the struct's own `Debug` is the application's.
+A variable not marked is shown everywhere, so mark every field that can hold a secret, and every field that reads the same variable: a variable read by any field not marked is shown. A map reads every name under its prefix: a map `db` next to a secret `db_password` reads `..._DB_PASSWORD` too, and shows it when the value does not parse as the map's. Mark the map, or give the secret a name outside its prefix.
+
+Inside a marked field every issue keeps only its variable, code and severity, and its text is the library's own, whoever records it, a parse type written by hand or a `refine` of a struct below the field included: an application's own message there is replaced too. An issue the `refine` of an enclosing struct records holds whatever the check puts in it, and the struct's own `Debug` is the application's.
 
 ## Features
 
@@ -143,15 +179,16 @@ A variable not marked is shown everywhere, so mark every field that can hold a s
 - File Paths: Parse `std::path::PathBuf` for file and directory paths.
 - Byte Sizes: Parse sizes like "10KB", "5MB", or "1GB" into bytes.
 - JSON Values: Parse `serde_json::Value` for arbitrary JSON data.
-- Collections: Parse `HashMap`, `BTreeMap`, and `HashSet` from environment variables.
+- Collections: Parse `HashMap`, `BTreeMap` (`"key=value;key2=value2"`) and `HashSet` from environment variables. A key given twice is an error.
 - Vectors: Parse lists of items separated by commas.
-- EnvMap: Parse variables with a common prefix into a `HashMap`.
+- EnvMap: Parse variables with a common prefix into a `HashMap`. Two variables that give the same key, such as `APP_PORTS_1` and `APP_PORTS_01` for a number key, are an error (`duplicate_key`): one of the values would be lost.
 
 ## Macro Attributes
 
-- `name`: Name of the environment variable for a field.
+- `name`: Name of the environment variable for a field. Without it a field reads its own name, a raw identifier (`r#type`) without its `r#`.
 - `default`: Default value if the environment variable doesn't exist.
 - `flatten`: Ignore the field name when collecting the full name of an environment variable.
+- `skip`: The field reads no variable and takes `Default::default()`.
 - `gate`: The field switches its struct off; see "Collecting every issue".
 - `refine` (on the struct): A check across fields for `safe_parse`; see "Collecting every issue".
 - `secret`: The field's variables hold secrets: their values are shown nowhere; see "Secret variables".

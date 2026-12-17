@@ -1,3 +1,9 @@
+// The README is the crate's documentation, so its examples run as doctests. They use the types of
+// the default features, so it is included only where those are on.
+#![cfg_attr(
+    all(feature = "url", feature = "humantime", feature = "bytesize"),
+    doc = include_str!("../README.md")
+)]
 #![allow(internal_features)]
 #![cfg_attr(
     not(test),
