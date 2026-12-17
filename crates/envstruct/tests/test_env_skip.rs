@@ -35,13 +35,13 @@ fn test_env_skip() {
     env::set_var("TEST_VALUE2", "value2");
     env::set_var("TEST_VALUE4", "42");
 
-    let config = Config::with_prefix("TEST").unwrap();
+    let config = Config::from_env("TEST").unwrap();
     assert_eq!(config.value1, "value1");
     assert_eq!(config.value2, "");
     assert_eq!(config.value3, None);
     assert_eq!(config.value4, 42);
 
-    let usage = Config::usage_with_prefix("TEST").unwrap();
+    let usage = Config::usage("TEST");
     println!("usage: \n{usage}");
     assert_eq!(
         usage,

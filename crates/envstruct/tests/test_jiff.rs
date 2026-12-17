@@ -31,7 +31,7 @@ fn test_jiff_date_values() {
         env::set_var("TEST_DATE", "2024-08-19");
         env::set_var("TEST_TIME", "12:34:56");
 
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert_eq!(config.timestamp.as_second(), 1724060096);
         assert_eq!(config.zoned.timestamp().as_second(), 1724060096);
         assert_eq!(config.datetime.to_string(), "2024-08-19T12:34:56");
@@ -48,7 +48,7 @@ fn test_jiff_date_values() {
         env::set_var("TEST_DATE", "2024-08-19");
         env::set_var("TEST_TIME", "12:34:56");
 
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert_eq!(config.timestamp.as_second(), 1724070896);
     }
 
@@ -60,7 +60,7 @@ fn test_jiff_date_values() {
         env::set_var("TEST_DATETIME", "42");
         env::set_var("TEST_DATE", "42");
         env::set_var("TEST_TIME", "42");
-        assert!(Config::with_prefix("TEST").is_err());
+        assert!(Config::from_env("TEST").is_err());
     }
 
     // a bare offset resolves to a fixed zone, keeping the offset intact
@@ -72,7 +72,7 @@ fn test_jiff_date_values() {
         env::set_var("TEST_DATE", "2024-08-19");
         env::set_var("TEST_TIME", "12:34:56");
 
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert_eq!(config.zoned.timestamp().as_second(), 1724060096);
         assert_eq!(
             config.zoned.to_string(),
@@ -89,11 +89,11 @@ fn test_jiff_date_values() {
         env::set_var("TEST_TIME", "12:34:56");
 
         env::set_var("TEST_ZONED", "2024-08-19T12:34:56-05:30");
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert_eq!(config.zoned.timestamp().as_second(), 1724090696);
 
         env::set_var("TEST_ZONED", "2024-08-19T12:34:56Z");
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert_eq!(config.zoned.to_string(), "2024-08-19T12:34:56+00:00[UTC]");
     }
 
@@ -105,7 +105,7 @@ fn test_jiff_date_values() {
         env::set_var("TEST_DATETIME", "2024-08-19 12:34:56");
         env::set_var("TEST_DATE", "2024-08-19");
         env::set_var("TEST_TIME", "12:34:56");
-        assert!(Config::with_prefix("TEST").is_err());
+        assert!(Config::from_env("TEST").is_err());
     }
 }
 
@@ -124,7 +124,7 @@ fn test_jiff_duration_values() {
         env::set_var("TEST_SPAN", "1h 30m");
         env::set_var("TEST_DURATION", "1h 30m");
 
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert_eq!(config.span.to_string(), "PT1H30M");
         assert_eq!(config.duration.as_secs(), 5400);
     }
@@ -135,7 +135,7 @@ fn test_jiff_duration_values() {
         env::set_var("TEST_SPAN", "PT1H30M");
         env::set_var("TEST_DURATION", "PT1H30M");
 
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert_eq!(config.span.to_string(), "PT1H30M");
         assert_eq!(config.duration.as_secs(), 5400);
     }
@@ -147,21 +147,15 @@ fn test_jiff_duration_values() {
         env::set_var("TEST_SPAN", "1d");
         env::set_var("TEST_DURATION", "1d");
 
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert_eq!(config.span.to_string(), "P1D");
         assert_eq!(config.duration.as_secs(), 86400);
 
         env::set_var("TEST_DURATION", "7d");
-        assert_eq!(
-            Config::with_prefix("TEST").unwrap().duration.as_secs(),
-            604800
-        );
+        assert_eq!(Config::from_env("TEST").unwrap().duration.as_secs(), 604800);
 
         env::set_var("TEST_DURATION", "1d 12h");
-        assert_eq!(
-            Config::with_prefix("TEST").unwrap().duration.as_secs(),
-            129600
-        );
+        assert_eq!(Config::from_env("TEST").unwrap().duration.as_secs(), 129600);
     }
 
     // months and years are plain duration units, expanded to the same
@@ -181,7 +175,7 @@ fn test_jiff_duration_values() {
         ] {
             env::set_var("TEST_DURATION", value);
             assert_eq!(
-                Config::with_prefix("TEST").unwrap().duration.as_secs(),
+                Config::from_env("TEST").unwrap().duration.as_secs(),
                 expected,
                 "{value}"
             );
@@ -198,7 +192,7 @@ fn test_jiff_duration_values() {
 
         for value in ["1d", "7d", "1month", "1year", "1h 30m"] {
             env::set_var("TEST_DURATION", value);
-            let jiff = Config::with_prefix("TEST").unwrap().duration;
+            let jiff = Config::from_env("TEST").unwrap().duration;
             let humantime = humantime::Duration::from_str(value).unwrap();
             assert_eq!(
                 jiff.as_secs() as u64,
@@ -213,7 +207,7 @@ fn test_jiff_duration_values() {
         clean_env();
         env::set_var("TEST_SPAN", "not a span");
         env::set_var("TEST_DURATION", "not a duration");
-        assert!(Config::with_prefix("TEST").is_err());
+        assert!(Config::from_env("TEST").is_err());
     }
 }
 
@@ -230,11 +224,11 @@ fn test_jiff_defaults_and_usage() {
     }
 
     clean_env();
-    let config = Config::with_prefix("TEST").unwrap();
+    let config = Config::from_env("TEST").unwrap();
     assert_eq!(config.timestamp.as_second(), 1724070896);
     assert_eq!(config.span.to_string(), "PT1H30M");
 
-    let usage = Config::usage_with_prefix("TEST").unwrap();
+    let usage = Config::usage("TEST");
     println!("usage: \n{usage}");
     assert_eq!(
         usage,
@@ -263,7 +257,7 @@ fn test_jiff_collections() {
     );
     env::set_var("TEST_SPANS", "1h,30m");
 
-    let config = Config::with_prefix("TEST").unwrap();
+    let config = Config::from_env("TEST").unwrap();
     assert_eq!(config.timestamps.len(), 2);
     assert_eq!(config.timestamps[0].as_second(), 1724070896);
     assert_eq!(config.timestamps[1].as_second(), 1724157296);

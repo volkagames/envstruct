@@ -129,9 +129,9 @@ mod shadowed {
     fn check_gated(gated: &Gated, ctx: &mut RefineCtx<'_>) {
         if gated.port > 9000 {
             let var = ctx.var("port");
-            ctx.push(BasicIssue::new(
+            ctx.push(Issue::new(
                 var.unwrap_or_default(),
-                BasicCode::Invalid,
+                Code::Invalid,
                 Severity::Error,
             ));
         }
@@ -140,9 +140,9 @@ mod shadowed {
     fn check_cfg(cfg: &Cfg, ctx: &mut RefineCtx<'_>) {
         if cfg.inner.port > 9000 {
             let var = ctx.var("inner.port");
-            ctx.push(BasicIssue::new(
+            ctx.push(Issue::new(
                 var.unwrap_or_default(),
-                BasicCode::Invalid,
+                Code::Invalid,
                 Severity::Error,
             ));
         }
@@ -173,7 +173,7 @@ fn the_derive_compiles_where_the_prelude_is_shadowed() {
     // catches: a bare `Some`/`None`/`Ok`/`Err`/`Option`/`Vec`/`Result`/`Default`/`AsRef`/`vec!` in
     // the generated code: the module's own items win over the prelude, so the crate would not
     // compile and no assertion here could even run
-    let cfg = shadowed::Cfg::with_prefix_from_vars(
+    let cfg = shadowed::Cfg::from_vars(
         "APP",
         [
             ("APP_NAME", "node-1"),
@@ -194,11 +194,11 @@ fn the_derive_compiles_where_the_prelude_is_shadowed() {
     assert_eq!(cfg.gated, shadowed::Gated { on: true, port: 9 });
 
     // the usage table is built by the generated `get_env_entries`
-    let usage = shadowed::Cfg::usage_with_prefix("APP").unwrap();
+    let usage = shadowed::Cfg::usage("APP");
     assert!(usage.contains("APP_INNER_PORT"), "{usage}");
     assert!(usage.contains("APP_GATED_PORT"), "{usage}");
 
-    // the same parse through the issue-collecting path
+    // the same full set through `parse`
     let vars = EnvVars::from([
         ("APP_NAME", "node-2"),
         ("APP_INNER_PORT", "8080"),
@@ -208,13 +208,13 @@ fn the_derive_compiles_where_the_prelude_is_shadowed() {
         ("APP_GATED_ON", "true"),
         ("APP_GATED_PORT", "9"),
     ]);
-    let (value, issues) = shadowed::Cfg::safe_parse(&vars, "APP");
-    let cfg = value.unwrap_or_else(|| panic!("parsed: {issues:?}"));
+    let (value, report) = shadowed::Cfg::parse("APP", &vars);
+    let cfg = value.unwrap_or_else(|| panic!("parsed: {report:?}"));
     assert_eq!(cfg.name, "node-2");
     assert_eq!(cfg.inner.port, 8080);
     assert_eq!(cfg.mode, shadowed::Mode::Remote);
     assert!(cfg.flag);
-    assert_eq!(issues.len(), 0, "{issues:?}");
+    assert_eq!(report.len(), 0, "{report:?}");
 
     // a `refine` that fires is recorded by the variable the field reads
     let vars = EnvVars::from([
@@ -224,11 +224,11 @@ fn the_derive_compiles_where_the_prelude_is_shadowed() {
         ("APP_GATED_ON", "true"),
         ("APP_GATED_PORT", "9"),
     ]);
-    let (value, issues) = shadowed::Cfg::safe_parse(&vars, "APP");
+    let (value, report) = shadowed::Cfg::parse("APP", &vars);
     assert!(value.is_none());
-    let found: Vec<_> = issues
+    let found: Vec<_> = report
         .iter()
-        .map(|issue| (issue.var(), issue.code(), issue.severity()))
+        .map(|issue| (issue.var(), issue.code().as_str(), issue.severity()))
         .collect();
     assert_eq!(found, vec![("APP_INNER_PORT", "invalid", Severity::Error)]);
 }
@@ -243,8 +243,8 @@ fn a_gated_section_under_a_shadowed_prelude_stands_its_failed_field_in() {
         ("APP_GATED_ON", "false"),
         ("APP_GATED_PORT", "not-a-port"),
     ]);
-    let (value, issues) = shadowed::Cfg::safe_parse(&vars, "APP");
-    assert!(!has_errors(&issues), "{issues:?}");
-    let cfg = value.unwrap_or_else(|| panic!("built while the gate is off: {issues:?}"));
+    let (value, report) = shadowed::Cfg::parse("APP", &vars);
+    assert!(!report.has_errors(), "{report:?}");
+    let cfg = value.unwrap_or_else(|| panic!("built while the gate is off: {report:?}"));
     assert_eq!(cfg.gated, shadowed::Gated { on: false, port: 0 });
 }
