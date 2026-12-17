@@ -22,13 +22,31 @@ use std::{
 /// let config = Config::with_prefix_from_vars("APP", [("APP_PORT", "8080")]).unwrap();
 /// assert_eq!(config.port, 8080);
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct EnvVars(Source);
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 enum Source {
     Process,
     Fixed(BTreeMap<OsString, OsString>),
+}
+
+/// Shows where the variables come from and, for a fixed set, their names only: a value may be a
+/// secret, and a log line or a test failure that prints the set must not show it.
+impl std::fmt::Debug for EnvVars {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.0 {
+            Source::Process => f
+                .debug_struct("EnvVars")
+                .field("source", &"process")
+                .finish(),
+            Source::Fixed(vars) => f
+                .debug_struct("EnvVars")
+                .field("source", &"fixed")
+                .field("names", &vars.keys().collect::<Vec<_>>())
+                .finish_non_exhaustive(),
+        }
+    }
 }
 
 impl EnvVars {
