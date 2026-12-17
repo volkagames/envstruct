@@ -2,7 +2,12 @@ use crate::*;
 use pastey::paste;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
-/// A trait for parsing environment variables into primitive types.
+/// A type read from the text of one variable: implement [`parse`](EnvParsePrimitive::parse), the
+/// rest is provided.
+///
+/// An unset variable, or one whose value is empty after trimming, takes the field's declared
+/// default through `parse` too, and is [`Code::Missing`] without one. A value `parse` refuses is
+/// [`Code::Invalid`], with the value and the parser's error as its source.
 ///
 /// # Examples
 ///
@@ -30,12 +35,16 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 /// }
 ///
 /// // an unset variable takes the declared default through `parse` too
-/// let config = Config::from_vars::<&str, &str>([]).unwrap();
+/// let config = Config::from_vars::<&str, &str>("", []).unwrap();
 /// assert_eq!(config.load.0, 50);
 ///
-/// // a value the parser refuses is a parse error on the variable
-/// let parsed = Config::from_vars([("LOAD", "120%")]);
-/// assert!(matches!(parsed, Err(EnvStructError::ParseEnvError { .. })));
+/// // a value the parser refuses is an invalid value of the variable
+/// let report = Config::from_vars("", [("LOAD", "120%")]).unwrap_err();
+/// assert_eq!(report[0].code(), &Code::Invalid);
+/// assert_eq!(
+///     report.to_string(),
+///     "error: `LOAD`: value `120%` does not parse: above 100"
+/// );
 /// ```
 ///
 /// ## Built-in formats
@@ -53,7 +62,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 ///     retries: Option<u8>,
 /// }
 ///
-/// let config = Config::from_vars([
+/// let config = Config::from_vars("", [
 ///     ("PORTS", "80,443"),
 ///     ("LIMITS", "a=1;b=2"),
 ///     ("TAGS", "x,y"), // lists and sets split on `,`, maps on `;`
@@ -98,79 +107,22 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 ///     mode: Mode,
 /// }
 ///
-/// let config = Config::from_vars([("MODE", "remote")]).unwrap();
+/// let config = Config::from_vars("", [("MODE", "remote")]).unwrap();
 /// assert_eq!(config.mode, Mode::Remote);
 /// ```
 pub trait EnvParsePrimitive {
-    /// Parses a string value into the implementing type.
+    /// Parses the text of a variable, or a declared default, into the type.
     ///
-    /// # Arguments
+    /// # Errors
     ///
-    /// * `val` - A string slice that holds the value to be parsed.
-    ///
-    /// # Returns
-    ///
-    /// * `Result<Self, BoxError>` - The parsed value or an error.
+    /// The reason the text is not a value of the type; it becomes the issue's source.
     fn parse(val: &str) -> Result<Self, BoxError>
     where
         Self: Sized;
 
-    /// Parses an environment variable into the implementing type.
-    ///
-    /// # Arguments
-    ///
-    /// * `var_name` - The name of the environment variable.
-    /// * `default` - An optional default value if the environment variable is not set or is empty.
-    ///
-    /// # Returns
-    ///
-    /// * `Result<Self, EnvStructError>` - The parsed value or an error.
-    fn parse_from_env_var(
-        var_name: impl AsRef<str>,
-        default: Option<&str>,
-    ) -> Result<Self, EnvStructError>
-    where
-        Self: Sized,
-    {
-        let var_name = var_name.as_ref();
-        parse_var(var_name, std::env::var(var_name), default, Self::parse)
-    }
-
-    /// Parses a variable of `vars` into the implementing type.
-    ///
-    /// The process environment is read through `parse_from_env_var`, so an
-    /// implementation that overrides only that method keeps working.
-    ///
-    /// # Arguments
-    ///
-    /// * `vars` - The variables to read from.
-    /// * `var_name` - The name of the environment variable.
-    /// * `default` - An optional default value if the environment variable is not set or is empty.
-    ///
-    /// # Returns
-    ///
-    /// * `Result<Self, EnvStructError>` - The parsed value or an error.
-    fn parse_from_env_vars(
-        vars: &EnvVars,
-        var_name: impl AsRef<str>,
-        default: Option<&str>,
-    ) -> Result<Self, EnvStructError>
-    where
-        Self: Sized,
-    {
-        if vars.is_process() {
-            return Self::parse_from_env_var(var_name, default);
-        }
-        let var_name = var_name.as_ref();
-        parse_var(var_name, vars.var(var_name), default, Self::parse)
-    }
-
-    /// Parses a variable of `vars` like `parse_from_env_vars`, recording a failure in `sink`
-    /// instead of returning it.
-    ///
-    /// # Returns
-    ///
-    /// * `Option<Self>` - The parsed value, or `None` when its failure was recorded.
+    /// Reads the variable `var_name` of `vars`, recording an issue in `sink` instead of
+    /// returning it. Called by the derive.
+    #[doc(hidden)]
     fn collect_from_env_vars(
         vars: &EnvVars,
         var_name: impl AsRef<str>,
@@ -180,63 +132,88 @@ pub trait EnvParsePrimitive {
     where
         Self: Sized,
     {
-        let parsed = Self::parse_from_env_vars(vars, var_name, default);
+        let parsed = read_var(vars, var_name.as_ref(), default, Self::parse);
         collected(parsed, sink)
     }
 
-    /// Retrieves environment variable entries for documentation purposes.
+    /// The one variable the type reads under `prefix`, for the usage table.
     ///
-    /// # Arguments
+    /// # Examples
     ///
-    /// * `prefix` - A prefix for the environment variable names.
-    /// * `default` - An optional default value.
+    /// ```
+    /// use envstruct::prelude::*;
     ///
-    /// # Returns
-    ///
-    /// * `Result<Vec<EnvEntry>, EnvStructError>` - A list of environment entries or an error.
-    fn get_env_entries(
-        prefix: impl AsRef<str>,
-        default: Option<&str>,
-    ) -> Result<Vec<EnvEntry>, EnvStructError> {
-        Ok(vec![EnvEntry {
+    /// let entries = <u16 as EnvParsePrimitive>::get_env_entries("APP_PORT", Some("80"));
+    /// assert_eq!(entries.len(), 1);
+    /// assert_eq!(entries[0].name, "APP_PORT");
+    /// assert_eq!(entries[0].default.as_deref(), Some("80"));
+    /// ```
+    fn get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Vec<EnvEntry> {
+        vec![EnvEntry {
             name: prefix.as_ref().to_string(),
             typ: std::any::type_name::<Self>().to_string(),
             default: default.map(|v| v.to_string()),
-        }])
+        }]
     }
 
-    /// A primitive has no fields: always `None`. See [`EnvParseNested::env_var`].
+    /// A primitive has no fields: always `None`. See `EnvParseNested::env_var`.
+    #[doc(hidden)]
     fn env_var(prefix: &str, field: &str) -> Option<String> {
         let _ = (prefix, field);
         None
     }
 }
 
-/// The value of `parsed`, or `None` with its failure recorded in `sink`. Called by the derive for a
+/// The value of `parsed`, or `None` with its issue recorded in `sink`. Called by the derive for a
 /// field read `with` a parser of its own.
 #[doc(hidden)]
-pub fn collected<T>(parsed: Result<T, EnvStructError>, sink: &mut IssueSink) -> Option<T> {
+pub fn collected<T>(parsed: Result<T, Issue>, sink: &mut IssueSink) -> Option<T> {
     match parsed {
         Ok(value) => Some(value),
-        Err(err) => {
-            sink.push(BasicIssue::from(err));
+        Err(issue) => {
+            sink.push(issue);
             None
         }
     }
 }
 
-/// Parses the fetched `value` of `var_name`, falling back to `default` when the variable is not
-/// set or its value is empty after trimming: compose files and Helm charts leave a variable
-/// empty to mean unset. A value that is not valid unicode is an error, never replaced.
-pub(crate) fn parse_var<T>(
+/// Reads `var_name` from `vars` and parses it with `parse`. A value empty after trimming counts as
+/// unset: `default`, when given, is parsed instead ([`Code::InvalidDefault`] if it does not
+/// parse), else [`Code::Missing`]. A value that is not unicode is [`Code::NotUnicode`]; one that
+/// does not parse is [`Code::Invalid`] with the value and the parser's error as source.
+///
+/// An empty value counts as unset because compose files and Helm charts leave a variable empty
+/// to mean unset. It is the reader a `#[env(with = …)]` parser builds on.
+///
+/// # Errors
+///
+/// The issue of the variable, as above.
+///
+/// # Examples
+///
+/// ```
+/// use envstruct::prelude::*;
+///
+/// let vars = EnvVars::from([("APP_PORT", "http"), ("APP_HOST", " ")]);
+/// let parse = |val: &str| -> Result<u16, BoxError> { Ok(val.trim().parse()?) };
+///
+/// let issue = read_var(&vars, "APP_PORT", None, parse).unwrap_err();
+/// assert_eq!((issue.code(), issue.value()), (&Code::Invalid, Some("http")));
+///
+/// // a blank value is unset: the default is parsed instead, or the variable is missing
+/// assert_eq!(read_var(&vars, "APP_HOST", Some("80"), parse).unwrap(), 80);
+/// let issue = read_var(&vars, "APP_HOST", None, parse).unwrap_err();
+/// assert_eq!(issue.code(), &Code::Missing);
+/// ```
+pub fn read_var<T>(
+    vars: &EnvVars,
     var_name: &str,
-    value: Result<String, std::env::VarError>,
     default: Option<&str>,
     parse: impl Fn(&str) -> Result<T, BoxError>,
-) -> Result<T, EnvStructError> {
+) -> Result<T, Issue> {
     // `NotPresent` carries no data, so an empty value can become it unchanged: from here the
-    // variable reads as unset, taking its default or reporting `MissingEnvVar`
-    let value = value.and_then(|v| {
+    // variable reads as unset, taking its default or reporting it missing
+    let value = vars.var(var_name).and_then(|v| {
         if v.trim().is_empty() {
             Err(std::env::VarError::NotPresent)
         } else {
@@ -244,21 +221,19 @@ pub(crate) fn parse_var<T>(
         }
     });
     match value {
-        Ok(value) => parse(&value).map_err(|e| EnvStructError::ParseEnvError {
-            var_name: var_name.to_owned(),
-            var_value: value,
-            source: e,
+        Ok(value) => parse(&value).map_err(|source| {
+            Issue::error(var_name, Code::Invalid)
+                .with_value(value)
+                .with_source(source)
         }),
-        Err(std::env::VarError::NotUnicode(_)) => {
-            Err(EnvStructError::InvalidVarFormat(var_name.to_owned()))
-        }
+        Err(std::env::VarError::NotUnicode(_)) => Err(Issue::error(var_name, Code::NotUnicode)),
         Err(std::env::VarError::NotPresent) => match default {
-            Some(default) => parse(default).map_err(|e| EnvStructError::ParseDefaultError {
-                var_name: var_name.to_owned(),
-                var_value: default.to_owned(),
-                source: e,
+            Some(default) => parse(default).map_err(|source| {
+                Issue::error(var_name, Code::InvalidDefault)
+                    .with_value(default)
+                    .with_source(source)
             }),
-            None => Err(EnvStructError::MissingEnvVar(var_name.to_owned())),
+            None => Err(Issue::error(var_name, Code::Missing)),
         },
     }
 }
@@ -678,29 +653,27 @@ where
     }
 }
 
+/// An unset variable is `None`, with nothing recorded; a set one that does not parse is still an
+/// issue.
 impl<T: EnvParsePrimitive> EnvParsePrimitive for Option<T> {
     fn parse(val: &str) -> Result<Self, BoxError> {
         Ok(Some(T::parse(val)?))
     }
 
-    fn parse_from_env_var(
-        var_name: impl AsRef<str>,
-        default: Option<&str>,
-    ) -> Result<Self, EnvStructError> {
-        Self::parse_from_env_vars(&EnvVars::process(), var_name, default)
-    }
-
-    fn parse_from_env_vars(
+    fn collect_from_env_vars(
         vars: &EnvVars,
         var_name: impl AsRef<str>,
         default: Option<&str>,
-    ) -> Result<Self, EnvStructError> {
-        match T::parse_from_env_vars(vars, var_name, default) {
-            Ok(value) => Ok(Some(value)),
-            Err(err) => match err {
-                EnvStructError::MissingEnvVar(_) => Ok(None),
-                _ => Err(err),
-            },
+        sink: &mut IssueSink,
+    ) -> Option<Self> {
+        let parsed = read_var(vars, var_name.as_ref(), default, Self::parse);
+        match parsed {
+            Ok(value) => Some(value),
+            Err(issue) if issue.code() == &Code::Missing => Some(None),
+            Err(issue) => {
+                sink.push(issue);
+                None
+            }
         }
     }
 }

@@ -16,11 +16,8 @@ use std::{collections::HashMap, str::FromStr};
 ///     ports: EnvMap<String, u16>,
 /// }
 ///
-/// let config = Config::with_prefix_from_vars(
-///     "APP",
-///     [("APP_PORTS_HTTP", "80"), ("APP_PORTS_HTTPS", "443")],
-/// )
-/// .unwrap();
+/// let config = Config::from_vars("APP", [("APP_PORTS_HTTP", "80"), ("APP_PORTS_HTTPS", "443")])
+///     .unwrap();
 /// assert_eq!(config.ports.len(), 2);
 /// // the key is the part of the name after `APP_PORTS_`
 /// assert_eq!(config.ports["HTTP"], 80);
@@ -38,19 +35,16 @@ use std::{collections::HashMap, str::FromStr};
 /// }
 ///
 /// // `1` and `01` both parse to the key `1`
-/// let err = Config::with_prefix_from_vars(
-///     "APP",
-///     [("APP_PORTS_1", "a"), ("APP_PORTS_01", "b")],
-/// )
-/// .unwrap_err();
-/// match err {
-///     EnvStructError::DuplicateKey { var_name, first } => {
-///         // in name order, `APP_PORTS_01` comes first: the later one is reported
-///         assert_eq!(var_name, "APP_PORTS_1");
-///         assert_eq!(first, "APP_PORTS_01");
+/// let report = Config::from_vars("APP", [("APP_PORTS_1", "a"), ("APP_PORTS_01", "b")])
+///     .unwrap_err();
+/// // in name order, `APP_PORTS_01` comes first: the later one is reported
+/// assert_eq!(report[0].var(), "APP_PORTS_1");
+/// assert_eq!(
+///     report[0].code(),
+///     &Code::DuplicateKey {
+///         first: "APP_PORTS_01".to_owned()
 ///     }
-///     _ => panic!("a duplicate key is reported as such"),
-/// }
+/// );
 /// ```
 #[derive(Debug, Clone)]
 pub struct EnvMap<K, V>(pub HashMap<K, V>);
@@ -90,7 +84,7 @@ impl<K, V> std::ops::DerefMut for EnvMap<K, V> {
 /// one of the two values does not parse.
 struct ReadEntry<K, V> {
     name: String,
-    parsed: Result<(K, Result<V, EnvStructError>), EnvStructError>,
+    parsed: Result<(K, Result<V, Issue>), Issue>,
 }
 
 impl<K, V> EnvMap<K, V>
@@ -105,7 +99,7 @@ where
         vars: &EnvVars,
         var_name: &str,
         default: Option<&str>,
-    ) -> Vec<Result<(K, V), EnvStructError>> {
+    ) -> Vec<Result<(K, V), Issue>> {
         // keys start after a `_` separator, so `TEST_MAPPING` is not a key of `TEST_MAP`;
         // a map at the root (empty prefix) takes every variable
         let prefix = if var_name.is_empty() {
@@ -128,7 +122,7 @@ where
                     .starts_with(prefix.as_bytes())
                     .then(|| {
                         let name = k.to_string_lossy().into_owned();
-                        (name.clone(), Err(EnvStructError::InvalidKeyFormat(name)))
+                        (name.clone(), Err(Issue::error(name, Code::InvalidKey)))
                     }),
             })
             .collect();
@@ -162,21 +156,20 @@ where
         var_name: &str,
         key: String,
         default: Option<&str>,
-    ) -> Result<(K, Result<V, EnvStructError>), EnvStructError> {
-        let key =
-            K::from_str(&key).map_err(|_| EnvStructError::InvalidKeyFormat(var_name.to_owned()))?;
-        let value = V::parse_from_env_vars(vars, var_name, default);
+    ) -> Result<(K, Result<V, Issue>), Issue> {
+        let key = K::from_str(&key).map_err(|_| Issue::error(var_name, Code::InvalidKey))?;
+        let value = read_var(vars, var_name, default, V::parse);
         Ok((key, value))
     }
 }
 
-/// For each entry, the [`EnvStructError::DuplicateKey`] naming it and the earliest variable that
+/// For each entry, the [`Code::DuplicateKey`] issue naming it and the earliest variable that
 /// gives the same key, if one does: the map would keep one value and lose the other. `entries` are
 /// in name order. A key is compared whether or not its value parsed.
 ///
 /// `K` has nothing but `Eq` to compare by, so each key is met with the keys before it: the
 /// variables under one prefix are a handful, not thousands.
-fn duplicate_keys<K, V>(entries: &[ReadEntry<K, V>]) -> Vec<Option<EnvStructError>>
+fn duplicate_keys<K, V>(entries: &[ReadEntry<K, V>]) -> Vec<Option<Issue>>
 where
     K: std::cmp::Eq,
 {
@@ -193,10 +186,7 @@ where
                 };
                 (earlier_key == key).then(|| earlier.name.clone())
             });
-            first.map(|first| EnvStructError::DuplicateKey {
-                var_name: entry.name.clone(),
-                first,
-            })
+            first.map(|first| Issue::error(entry.name.clone(), Code::DuplicateKey { first }))
         })
         .collect()
 }
@@ -206,51 +196,6 @@ where
     K: FromStr + std::hash::Hash + std::cmp::Eq,
     V: EnvParsePrimitive,
 {
-    /// Parses the environment variables into an `EnvMap`.
-    ///
-    /// # Arguments
-    ///
-    /// * `var_name` - The prefix of the environment variables to parse.
-    /// * `default` - An optional default value.
-    ///
-    /// # Errors
-    ///
-    /// Returns an `EnvStructError` if parsing fails.
-    fn parse_from_env_var(
-        var_name: impl AsRef<str>,
-        default: Option<&str>,
-    ) -> Result<Self, EnvStructError>
-    where
-        Self: Sized,
-    {
-        Self::parse_from_env_vars(&EnvVars::process(), var_name, default)
-    }
-
-    /// Parses the variables of `vars` into an `EnvMap`.
-    ///
-    /// # Arguments
-    ///
-    /// * `vars` - The variables to read from.
-    /// * `var_name` - The prefix of the environment variables to parse.
-    /// * `default` - An optional default value.
-    ///
-    /// # Errors
-    ///
-    /// Returns an `EnvStructError` if parsing fails.
-    fn parse_from_env_vars(
-        vars: &EnvVars,
-        var_name: impl AsRef<str>,
-        default: Option<&str>,
-    ) -> Result<Self, EnvStructError>
-    where
-        Self: Sized,
-    {
-        Self::read_entries(vars, var_name.as_ref(), default)
-            .into_iter()
-            .collect::<Result<HashMap<_, _>, _>>()
-            .map(Self)
-    }
-
     /// Parses every entry, recording each that fails: a map with three bad entries shows all
     /// three, not only the first.
     fn collect_from_env_vars(
@@ -276,24 +221,9 @@ where
         (!failed).then_some(Self(map))
     }
 
-    /// Gets the environment entries for the `EnvMap`.
-    ///
-    /// # Arguments
-    ///
-    /// * `prefix` - The prefix for the environment entries.
-    /// * `default` - An optional default value.
-    ///
-    /// # Returns
-    ///
-    /// A vector of `EnvEntry` objects.
-    ///
-    /// # Errors
-    ///
-    /// Returns an `EnvStructError` if retrieval fails.
-    fn get_env_entries(
-        prefix: impl AsRef<str>,
-        default: Option<&str>,
-    ) -> Result<Vec<EnvEntry>, EnvStructError> {
+    /// The map's `PREFIX_*` pattern: every variable under its prefix; at the root, every
+    /// variable.
+    fn get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Vec<EnvEntry> {
         // the pattern names what the parse reads: a map at the root takes every variable
         let prefix = prefix.as_ref();
         let name = if prefix.is_empty() {
@@ -301,10 +231,10 @@ where
         } else {
             format!("{prefix}_*")
         };
-        Ok(vec![EnvEntry {
+        vec![EnvEntry {
             name,
             typ: std::any::type_name::<Self>().to_string(),
             default: default.map(|v| v.to_string()),
-        }])
+        }]
     }
 }

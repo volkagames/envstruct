@@ -18,7 +18,6 @@ const HEADERS: [&str; 3] = ["NAME", "TYPE", "DEFAULT"];
 ///
 /// // a `.env` template: `NAME=default`, empty where an entry has no default
 /// let template = Config::get_env_entries("APP", None)
-///     .unwrap()
 ///     .into_iter()
 ///     .map(|entry| format!("{}={}", entry.name, entry.default.unwrap_or_default()))
 ///     .collect::<Vec<_>>()
@@ -47,84 +46,23 @@ pub fn secret_entries(entries: Vec<EnvEntry>) -> Vec<EnvEntry> {
         .collect()
 }
 
-/// A trait for generating usage information for environment variables.
-pub trait EnvStructUsage: EnvParseNested {
-    /// Generates a usage table for environment variables without any prefix.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use envstruct::prelude::*;
-    ///
-    /// #[derive(EnvStruct)]
-    /// struct Config {
-    ///     #[env(default = 8080)]
-    ///     port: u16,
-    ///     host: String,
-    /// }
-    ///
-    /// assert_eq!(
-    ///     Config::usage().unwrap(),
-    ///     concat!(
-    ///         " NAME | TYPE   | DEFAULT\n",
-    ///         "------+--------+---------\n",
-    ///         " PORT | u16    | \"8080\"\n",
-    ///         " HOST | String |\n",
-    ///     ),
-    /// );
-    /// ```
-    fn usage() -> Result<String, EnvStructError> {
-        Self::usage_with_prefix("")
+/// The usage table of `entries`: each variable's name, type and declared default, the default
+/// quoted so that an empty one shows. `EnvStruct::usage` renders it.
+pub(crate) fn usage_table(entries: Vec<EnvEntry>) -> String {
+    let mut rows = vec![HEADERS.map(String::from)];
+    for entry in entries {
+        rows.push([
+            entry.name,
+            strip_namespace(&entry.typ),
+            // quote all default values to distinct it from empty strings
+            entry
+                .default
+                .map(|v| format!(r#""{v}""#))
+                .unwrap_or_default(),
+        ]);
     }
-
-    /// Generates a usage table for environment variables with the given prefix.
-    ///
-    /// # Arguments
-    ///
-    /// * `prefix` - A string slice that holds the prefix to be used for the environment variables.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use envstruct::prelude::*;
-    ///
-    /// #[derive(EnvStruct)]
-    /// struct Config {
-    ///     #[env(default = 8080)]
-    ///     port: u16,
-    ///     host: String,
-    /// }
-    ///
-    /// let usage = Config::usage_with_prefix("APP").unwrap();
-    /// assert_eq!(
-    ///     usage,
-    ///     concat!(
-    ///         " NAME     | TYPE   | DEFAULT\n",
-    ///         "----------+--------+---------\n",
-    ///         " APP_PORT | u16    | \"8080\"\n",
-    ///         " APP_HOST | String |\n",
-    ///     ),
-    /// );
-    /// ```
-    fn usage_with_prefix(prefix: impl AsRef<str>) -> Result<String, EnvStructError> {
-        let mut rows = vec![HEADERS.map(String::from)];
-        for entry in Self::get_env_entries(prefix, None)? {
-            rows.push([
-                entry.name,
-                strip_namespace(&entry.typ),
-                // quote all default values to distinct it from empty strings
-                entry
-                    .default
-                    .map(|v| format!(r#""{v}""#))
-                    .unwrap_or_default(),
-            ]);
-        }
-
-        Ok(render_table(&rows))
-    }
+    render_table(&rows)
 }
-
-impl<T: EnvParseNested> EnvStructUsage for T {}
 
 /// Renders rows as a bordless table: cells padded with one space on each side,
 /// joined by `|`, with a `-`/`+` separator under the header row. Trailing

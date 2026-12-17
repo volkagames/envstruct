@@ -20,7 +20,7 @@ use crate::*;
 ///     addr: std::net::SocketAddr,
 /// }
 ///
-/// let config = Config::from_vars([("ADDR", "127.0.0.1:8080")]).unwrap();
+/// let config = Config::from_vars("", [("ADDR", "127.0.0.1:8080")]).unwrap();
 /// assert_eq!(config.addr.port(), 8080);
 /// ```
 pub struct WithFromStr<T>(std::marker::PhantomData<T>);
@@ -31,6 +31,10 @@ where
     T::Err: Into<BoxError>,
 {
     /// Parses a string into an instance of `T`, spaces trimmed.
+    ///
+    /// # Errors
+    ///
+    /// The error of `T`'s own `FromStr`.
     ///
     /// # Examples
     ///
@@ -46,32 +50,13 @@ where
         val.trim().parse::<T>().map_err(Into::into)
     }
 
-    /// Parses a variable of the process environment into an instance of `T`.
+    /// Reads the variable `var_name` of `vars` into an instance of `T`, as [`read_var`] reads a
+    /// variable.
     ///
-    /// # Examples
+    /// # Errors
     ///
-    /// ```
-    /// use envstruct::prelude::*;
-    ///
-    /// // the variable is set nowhere, so its default is taken
-    /// let addr = WithFromStr::<std::net::SocketAddr>::parse_from_env_var(
-    ///     "ENVSTRUCT_DOCTEST_UNSET_ADDR",
-    ///     Some("0.0.0.0:80"),
-    /// )
-    /// .unwrap();
-    /// assert_eq!(addr.port(), 80);
-    /// ```
-    pub fn parse_from_env_var(
-        var_name: impl AsRef<str>,
-        default: Option<&str>,
-    ) -> Result<T, EnvStructError>
-    where
-        Self: Sized,
-    {
-        Self::parse_from_env_vars(&EnvVars::process(), var_name, default)
-    }
-
-    /// Parses a variable of `vars` into an instance of `T`.
+    /// The issue of the variable: [`Code::Missing`], [`Code::Invalid`], [`Code::InvalidDefault`]
+    /// or [`Code::NotUnicode`].
     ///
     /// # Examples
     ///
@@ -83,45 +68,38 @@ where
     ///     WithFromStr::<std::net::SocketAddr>::parse_from_env_vars(&vars, "ADDR", None).unwrap();
     /// assert_eq!(addr.ip().to_string(), "127.0.0.1");
     ///
-    /// let err =
+    /// let issue =
     ///     WithFromStr::<std::net::SocketAddr>::parse_from_env_vars(&vars, "MISSING", None)
     ///         .unwrap_err();
-    /// assert!(matches!(err, EnvStructError::MissingEnvVar(_)));
+    /// assert_eq!(issue.code(), &Code::Missing);
     /// ```
     pub fn parse_from_env_vars(
         vars: &EnvVars,
         var_name: impl AsRef<str>,
         default: Option<&str>,
-    ) -> Result<T, EnvStructError>
-    where
-        Self: Sized,
-    {
-        let var_name = var_name.as_ref();
-        parse_var(var_name, vars.var(var_name), default, Self::parse)
+    ) -> Result<T, Issue> {
+        read_var(vars, var_name.as_ref(), default, Self::parse)
     }
 
-    /// Retrieves environment variable entries for documentation purposes. The type each entry
-    /// names is the field's own type, not the wrapper.
+    /// The one variable the field reads under `prefix`, for the usage table. The type it names is
+    /// the field's own type, not the wrapper.
     ///
     /// # Examples
     ///
     /// ```
     /// use envstruct::prelude::*;
     ///
-    /// let entries = WithFromStr::<std::net::SocketAddr>::get_env_entries("APP_ADDR", None).unwrap();
+    /// let entries = WithFromStr::<std::net::SocketAddr>::get_env_entries("APP_ADDR", None);
     /// assert_eq!(entries.len(), 1);
     /// assert_eq!(entries[0].name, "APP_ADDR");
     /// // the usage table shows `SocketAddr`, not `WithFromStr`
     /// assert!(entries[0].typ.ends_with("SocketAddr"), "{}", entries[0].typ);
     /// ```
-    pub fn get_env_entries(
-        prefix: impl AsRef<str>,
-        default: Option<&str>,
-    ) -> Result<Vec<EnvEntry>, EnvStructError> {
-        Ok(vec![EnvEntry {
+    pub fn get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Vec<EnvEntry> {
+        vec![EnvEntry {
             name: prefix.as_ref().to_string(),
             typ: std::any::type_name::<T>().to_string(),
             default: default.map(|v| v.to_string()),
-        }])
+        }]
     }
 }

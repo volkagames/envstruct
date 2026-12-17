@@ -19,7 +19,7 @@ use crate::*;
 ///     limits: EnvJson<Limits>,
 /// }
 ///
-/// let config = Config::from_vars([("LIMITS", r#"{"rps": 10}"#)]).unwrap();
+/// let config = Config::from_vars("", [("LIMITS", r#"{"rps": 10}"#)]).unwrap();
 /// // the wrapper derefs to the deserialized value
 /// assert_eq!(config.limits.rps, 10);
 /// ```
@@ -45,7 +45,7 @@ impl<T: for<'a> serde::de::Deserialize<'a>> EnvJson<T> {
     ///     limits: EnvJson<Limits>,
     /// }
     ///
-    /// let config = Config::from_vars([("LIMITS", r#"{"rps": 10}"#)]).unwrap();
+    /// let config = Config::from_vars("", [("LIMITS", r#"{"rps": 10}"#)]).unwrap();
     /// let limits = config.limits.into_inner();
     /// assert_eq!(limits.rps, 10);
     /// ```

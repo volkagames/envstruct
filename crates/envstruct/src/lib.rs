@@ -21,6 +21,7 @@
 
 mod env_json;
 mod env_map;
+mod env_struct;
 mod env_vars;
 mod error;
 mod issue;
@@ -31,6 +32,7 @@ mod with_from_str;
 mod with_json;
 
 pub use env_map::*;
+pub use env_struct::*;
 pub use env_vars::*;
 pub use error::*;
 pub use issue::*;
@@ -47,8 +49,8 @@ pub use envstruct_derive::*;
 /// The `prelude` module re-exports common items for easy inclusion.
 pub mod prelude {
     pub use super::{
-        env_map::*, env_vars::*, error::*, issue::*, parse_nested::*, parse_primitive::*, usage::*,
-        with_from_str::*,
+        env_map::*, env_struct::*, env_vars::*, error::*, issue::*, parse_nested::*,
+        parse_primitive::*, usage::*, with_from_str::*,
     };
     // the two modules exist only with the feature: a glob of a missing module fails the build
     #[cfg(feature = "serde_json")]
