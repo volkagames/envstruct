@@ -63,7 +63,7 @@ There is one parse, reached three ways:
 
 `use envstruct::EnvStruct;` alone is enough too: it imports the derive and the trait that carries these methods.
 
-The usage table that `Config::usage("MY_APP")` returns is meant for the operator who deploys the service: paste it into the service's README, or print it from a `--help` flag (see [Recipes](#recipes)). Put it in a code block: it is plain text, not a Markdown table. Its REQUIRED column is `yes` for the variables the service will not start without while their section is on (a section a `gate` turns off reads none of them), and its DESCRIPTION column shows each field's own summary, taken from the field's `///` comment.
+The usage table that `Config::usage("MY_APP")` returns is meant for the operator who deploys the service: paste it into the service's README, or print it from a `--help` flag (see [Recipes](#recipes)). Put it in a code block: it is plain text, not a Markdown table. Its REQUIRED column is `yes` for the variables the service will not start without. The table cannot know whether a `gate` turns a section on: a field of a gated section without a default shows `yes`, since the service needs it once the section is on. Its DESCRIPTION column shows each field's own summary, taken from the field's `///` comment.
 
 ## Prefixes and variable names
 
@@ -128,7 +128,7 @@ assert!(Plain::from_vars("APP_", [("APP_PORT", "1")]).is_err());
 
 ## Defaults, optional and required values
 
-A field with no default is required: an unset variable is a `missing` error. `#[env(default = ...)]` gives the text the field parses when its variable is unset, and `#[env(default_value = ...)]` a Rust expression (see [Macro Attributes](#macro-attributes)). An `Option` is `None` when its variable is unset. A list (`Vec` and the other collections) is no exception: without a default it is required, and a list that may be empty needs `default = ""`.
+A field with no default is required: an unset variable is a `missing` error. `#[env(default = ...)]` gives the text the field parses when its variable is unset, and `#[env(default_value = ...)]` a Rust expression (see [Macro Attributes](#macro-attributes)). An `Option` is `None` when its variable is unset. A list or a map read from one variable (`Vec`, `HashSet`, `HashMap` and the like) is no exception: without a default it is required, and one that may be empty needs `default = ""`. An `EnvMap` reads a variable per entry and is empty when none is set; it is never required.
 
 A variable set to an empty value, or to whitespace only, counts as unset; compose files and charts set such values to leave a setting out. A field then takes its default, an `Option` is `None`, a required field is `missing`, and a map skips the entry.
 
@@ -143,7 +143,7 @@ A variable set to an empty value, or to whitespace only, counts as unset; compos
 
 A declared `default = ""` is the program's own value and still applies: a field with it takes that empty default, as with any unset variable.
 
-A `String` is read trimmed of surrounding whitespace, and so is each item of a list, an empty item left out: a secret mounted from a file often ends in a newline, which would otherwise end up in the password.
+Every type the crate reads takes its value trimmed of surrounding whitespace, a `String` included, and so is each item of a list, an empty item left out: a secret mounted from a file often ends in a newline, which would otherwise end up in the password. A parser of your own (`parse_with`, `with`) gets the value as set, and trims it itself.
 
 A nested `Option<Struct>` is `None` while none of its variables is set; once one is, its required fields are required, and their `missing` issues say which variable made the section present: `` `APP_DB_HOST` is not set or is empty: required because `APP_DB_PORT` is set ``.
 
@@ -299,7 +299,7 @@ An issue names its variable (`var()`), a `code()`, a `severity()`, the `value()`
 | `Shared` | `shared` | warning | is read by more than one field |
 | `Custom(word)` | the word | as recorded | an issue of the application's own |
 
-`Code` and `Severity` are `#[non_exhaustive]`: a `match` on them needs a `_` arm.
+`Code` and `Severity` are `#[non_exhaustive]`: a `match` on them needs a `_` arm (see [Versions](#versions)).
 
 An application records issues of its own from a `refine` with `RefineCtx::push`: `Issue::error(var, code)`, `Issue::warning(var, code)` or `Issue::ignored(var, without)`, with a `Code` of the library's or `Code::Custom("deprecated".into())`, and `with_value`, `with_message` and `with_source` to fill it. A message follows the code's text; with a `Custom` code it replaces the word.
 
@@ -459,7 +459,8 @@ struct Config {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // stands in for `dotenvy::from_path_iter(".env")?`: dotenvy is no dependency of this crate
+    // stands in for `dotenvy::from_path_iter(".env")?.collect::<Result<Vec<_>, _>>()?`: dotenvy is
+    // no dependency of this crate
     let file: Vec<(String, String)> = vec![
         ("MY_DOTENV_APP_HOST".into(), "db.local".into()),
         ("MY_DOTENV_APP_PORT".into(), "9000".into()),
@@ -550,7 +551,7 @@ Every public type and trait carries a runnable example in the API documentation;
 
 ## Platform notes
 
-On Windows the process environment is case-insensitive: `from_env` finds `APP_PORT` whatever case it was set in. A fixed set (`from_vars`, `EnvVars::from`) and an `EnvMap`'s scan of its prefix compare names case-sensitively, on every platform. A test on a fixed set may therefore pass or fail where the same names in the process environment of a Windows host would do otherwise.
+On Windows the process environment is case-insensitive: `from_env` finds `APP_PORT` whatever case it was set in. A fixed set (`from_vars`, `EnvVars::from`) and an `EnvMap`'s scan of its prefix compare names case-sensitively, on every platform. A test on a fixed set may therefore pass or fail where the same names in the process environment of a Windows host would do otherwise, and a fixed set built from the process (the `.env` recipe) matches names case-sensitively on Windows too.
 
 ## Versions
 

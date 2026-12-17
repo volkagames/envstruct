@@ -9,7 +9,7 @@ compile error shows up at build time; a runtime change builds and behaves differ
 
 | 2.x | 3.0 | What to do |
 |---|---|---|
-| `T::new()`, `T::with_prefix`, `T::from_vars`, `T::parse_from_env_vars` and the other entry points | `T::from_env`, `T::from_vars`, `T::parse` and `T::usage` of the trait `EnvStruct`, the prefix first | compile error: rename each call as the table under "Breaking" shows |
+| `T::new()`, `T::with_prefix`, `T::from_vars`, `T::parse_from_env_vars` and the other entry points | `T::from_env`, `T::from_vars`, `T::parse` and `T::usage` of the trait `EnvStruct`, the prefix first | compile error: rename each call as the table under "Breaking" shows, and drop `use …::EnvStructUsage` |
 | `Result<T, EnvStructError>` and its variants | `Result<T, Report>`, each `Issue` with a `Code` | compile error: match on `issue.code()` instead of the error's variants |
 | the text of an error | one line per issue, no caption | runtime change: code that matched on the text matches on the `Code` instead |
 | a `with` parser returning `Result<_, EnvStructError>` | `parse_from_env_vars` returns `Result<Field, Issue>`, `get_env_entries` the `Vec<EnvEntry>` | compile error: change the two signatures; build on `read_var` where the parser called `u64::parse_from_env_vars` |
@@ -26,6 +26,7 @@ compile error shows up at build time; a runtime change builds and behaves differ
 | the `env_uppercase` feature | gone | build error: remove it from `features` |
 | `HashSet` split on `;` | split on `,`, as `Vec` | runtime change: write the set's items with `,`, or give `sep = ";"` |
 | an empty value (`NAME=`) was a value | counts as unset | runtime change: an `Option<String>` is `None`, a required field is `missing`; set a value or a default |
+| code that downcasts the `source()` of a non-zero integer's or a map's error to the crate's own error | std's `ParseIntError`, or a plain message for a map entry without `=` | runtime change: downcast to the new types |
 | `EnvEntry { .. }` literals | `EnvEntry` is `#[non_exhaustive]`, with `required` and `description` | compile error: build it with `EnvEntry::new` and set those fields |
 
 ### Breaking
@@ -190,6 +191,7 @@ compile error shows up at build time; a runtime change builds and behaves differ
   issue already shows it. Their cause is no longer an error of the crate's own: it is std's
   `ParseIntError` for the non-zero integers and a plain message for a map entry without `=`. Code that
   downcasts `source()` meets the new types.
+- A non-zero integer is read trimmed, like every other number.
 
 ### Fixed
 

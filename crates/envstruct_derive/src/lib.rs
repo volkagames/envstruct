@@ -40,8 +40,8 @@ use syn::spanned::Spanned;
 /// | a default that does not parse | stays an error: a fault of the program |
 /// | any other error, its own `refine`'s and the gates' included | a warning, whose `gate()` names the switch |
 ///
-/// In the usage table a section a switch turns off reads none of its variables, so REQUIRED is
-/// `yes` for a variable the service will not start without while its section is on.
+/// The usage table cannot know whether a switch is on: a field of a gated section without a
+/// default shows REQUIRED `yes`, since the service needs it once the section is on.
 ///
 /// ## The stand-ins of a section switched off
 ///
@@ -49,7 +49,7 @@ use syn::spanned::Spanned;
 ///
 /// | The field | Its stand-in |
 /// |---|---|
-/// | has a declared `default` | that default |
+/// | has a declared `default` or `default_value` | that default |
 /// | has none | `Default::default()`, so a field of a gated struct without a default implements `Default` |
 /// | has a declared default that cannot build the field | none: an error |
 /// | holds a derived struct and has a `default` | none: a derived struct reads no default of its own, so the `default` fails the stand-in; leave it off such a field |
