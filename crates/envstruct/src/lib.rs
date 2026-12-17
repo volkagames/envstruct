@@ -35,9 +35,11 @@ pub use envstruct_derive::*;
 /// The `prelude` module re-exports common items for easy inclusion.
 pub mod prelude {
     pub use super::{
-        env_json::*, env_map::*, env_vars::*, error::*, issue::*, parse_nested::*,
-        parse_primitive::*, usage::*, with_json::*,
+        env_map::*, env_vars::*, error::*, issue::*, parse_nested::*, parse_primitive::*, usage::*,
     };
+    // the two modules exist only with the feature: a glob of a missing module fails the build
+    #[cfg(feature = "serde_json")]
+    pub use super::{env_json::*, with_json::*};
     pub use envstruct_derive::*;
 }
 
