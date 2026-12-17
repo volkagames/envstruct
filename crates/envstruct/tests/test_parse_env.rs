@@ -61,7 +61,7 @@ fn test_enum_parsing() {
     {
         clean_env();
         env::set_var("TEST_MODE", "local");
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert_eq!(config.mode, RunMode::local);
     }
 
@@ -69,23 +69,19 @@ fn test_enum_parsing() {
     {
         clean_env();
         env::set_var("TEST_MODE", "foo");
-        let res = Config::with_prefix("TEST");
-        assert!(res.is_err());
-        assert!(matches!(
-            res.err().unwrap(),
-            envstruct::EnvStructError::ParseEnvError { .. }
-        ));
+        let Err(report) = Config::from_env("TEST") else {
+            panic!("`foo` is no `RunMode` variant");
+        };
+        assert_eq!(report[0].code(), &Code::Invalid);
     }
 
     // undefined value
     {
         clean_env();
-        let res = Config::with_prefix("TEST");
-        assert!(res.is_err());
-        assert!(matches!(
-            res.err().unwrap(),
-            envstruct::EnvStructError::MissingEnvVar { .. }
-        ));
+        let Err(report) = Config::from_env("TEST") else {
+            panic!("`TEST_MODE` is not set");
+        };
+        assert_eq!(report[0].code(), &Code::Missing);
     }
 }
 
@@ -102,7 +98,7 @@ fn test_custom_parsing() {
     {
         clean_env();
         env::set_var("TEST_POINT", "(1,2)");
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert_eq!(config.point, Point { x: 1, y: 2 });
     }
 
@@ -110,23 +106,19 @@ fn test_custom_parsing() {
     {
         clean_env();
         env::set_var("TEST_POINT", "1,2,3");
-        let res = Config::with_prefix("TEST");
-        assert!(res.is_err());
-        assert!(matches!(
-            res.err().unwrap(),
-            envstruct::EnvStructError::ParseEnvError { .. }
-        ));
+        let Err(report) = Config::from_env("TEST") else {
+            panic!("`1,2,3` is no `Point`");
+        };
+        assert_eq!(report[0].code(), &Code::Invalid);
     }
 
     // undefined value
     {
         clean_env();
-        let res = Config::with_prefix("TEST");
-        assert!(res.is_err());
-        assert!(matches!(
-            res.err().unwrap(),
-            envstruct::EnvStructError::MissingEnvVar { .. }
-        ));
+        let Err(report) = Config::from_env("TEST") else {
+            panic!("`TEST_POINT` is not set");
+        };
+        assert_eq!(report[0].code(), &Code::Missing);
     }
 }
 
@@ -153,7 +145,7 @@ fn test_nested_config_parsing() {
     {
         clean_env();
         env::set_var("TEST_FOO_BAR_BAZ", "some value");
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert_eq!(config.foo.bar.baz, "some value");
     }
 
@@ -162,7 +154,7 @@ fn test_nested_config_parsing() {
         clean_env();
         env::set_var("TEST_FOO_BAR_BAZ", "some value");
         env::set_var("TEST_FOO_BAR_OPT", "other value");
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert_eq!(config.foo.bar.baz, "some value");
         assert_eq!(config.foo.bar.opt.unwrap(), "other value");
     }
@@ -172,22 +164,22 @@ fn test_nested_config_parsing() {
         clean_env();
         env::set_var("TEST_FOO_BAR_BAZ", "");
         env::set_var("TEST_FOO_BAR_OPT", "");
-        let res = Config::with_prefix("TEST");
-        assert!(matches!(
-            res.err().unwrap(),
-            envstruct::EnvStructError::MissingEnvVar(name) if name == "TEST_FOO_BAR_BAZ"
-        ));
+        let Err(report) = Config::from_env("TEST") else {
+            panic!("an empty `TEST_FOO_BAR_BAZ` is a missing variable");
+        };
+        assert_eq!(
+            (report[0].var(), report[0].code()),
+            ("TEST_FOO_BAR_BAZ", &Code::Missing)
+        );
     }
 
     // undefined value
     {
         clean_env();
-        let res = Config::with_prefix("TEST");
-        assert!(res.is_err());
-        assert!(matches!(
-            res.err().unwrap(),
-            envstruct::EnvStructError::MissingEnvVar { .. }
-        ));
+        let Err(report) = Config::from_env("TEST") else {
+            panic!("`TEST_FOO_BAR_BAZ` is not set");
+        };
+        assert_eq!(report[0].code(), &Code::Missing);
     }
 }
 
@@ -205,7 +197,7 @@ fn test_path_values() {
     {
         clean_env();
         env::set_var("TEST_FILE_PATH", "/foo/bar/path");
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert_eq!(config.file_path, std::path::Path::new("/foo/bar/path"));
     }
 
@@ -216,12 +208,10 @@ fn test_path_values() {
             "TEST_FILE_PATH",
             std::ffi::OsStr::from_bytes(b"Hello\xFFworld"),
         );
-        let res = Config::with_prefix("TEST");
-        assert!(res.is_err());
-        assert!(matches!(
-            res.err().unwrap(),
-            envstruct::EnvStructError::InvalidVarFormat { .. }
-        ));
+        let Err(report) = Config::from_env("TEST") else {
+            panic!("a value that is not unicode is an error");
+        };
+        assert_eq!(report[0].code(), &Code::NotUnicode);
     }
 }
 
@@ -237,7 +227,7 @@ fn test_duration_values() {
     {
         clean_env();
         env::set_var("TEST_DURATION", "60s");
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert_eq!(config.duration.as_secs(), 60);
     }
 
@@ -245,8 +235,7 @@ fn test_duration_values() {
     {
         clean_env();
         env::set_var("TEST_DURATION", "-2s");
-        let res = Config::with_prefix("TEST");
-        assert!(res.is_err());
+        assert!(Config::from_env("TEST").is_err());
     }
 }
 
@@ -262,12 +251,12 @@ fn test_bytesize_values() {
     {
         clean_env();
         env::set_var("TEST_BYTESIZE", "1Mb");
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert_eq!(config.bytesize.as_u64(), 1000 * 1000);
 
         clean_env();
         env::set_var("TEST_BYTESIZE", "1Mib");
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert_eq!(config.bytesize.as_u64(), 1024 * 1024);
     }
 
@@ -275,8 +264,7 @@ fn test_bytesize_values() {
     {
         clean_env();
         env::set_var("TEST_BYTESIZE", "-42");
-        let res = Config::with_prefix("TEST");
-        assert!(res.is_err());
+        assert!(Config::from_env("TEST").is_err());
     }
 }
 
@@ -295,7 +283,7 @@ fn test_url_values() {
             "TEST_URL",
             "https://user:password@example.com/path?query=arg#hash",
         );
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert_eq!(config.url.path(), "/path");
     }
 
@@ -303,8 +291,7 @@ fn test_url_values() {
     {
         clean_env();
         env::set_var("TEST_URL", "--://");
-        let res = Config::with_prefix("TEST");
-        assert!(res.is_err());
+        assert!(Config::from_env("TEST").is_err());
     }
 }
 
@@ -320,7 +307,7 @@ fn test_regex_values() {
     {
         clean_env();
         env::set_var("TEST_REGEX", "^(\\w+)-(\\w+)$");
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert!(config.regex.is_match("foo-bar"));
     }
 
@@ -328,8 +315,7 @@ fn test_regex_values() {
     {
         clean_env();
         env::set_var("TEST_REGEX", "(\\d+");
-        let res = Config::with_prefix("TEST");
-        assert!(res.is_err());
+        assert!(Config::from_env("TEST").is_err());
     }
 }
 
@@ -349,7 +335,7 @@ fn test_date_values() {
         env::set_var("TEST_DATETIME", "2024-08-19T12:34:56+03:00");
         env::set_var("TEST_UTC", "2024-08-19T12:34:56+03:00");
         env::set_var("TEST_NAIVE", "2024-08-19 12:34:56");
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert_eq!(config.datetime.timestamp(), 1724060096);
         assert_eq!(config.utc.timestamp(), 1724060096);
         assert_eq!(config.naive.and_utc().timestamp(), 1724070896);
@@ -361,8 +347,7 @@ fn test_date_values() {
         env::set_var("TEST_DATETIME", "42");
         env::set_var("TEST_UTC", "42");
         env::set_var("TEST_NAIVE", "42");
-        let res = Config::with_prefix("TEST");
-        assert!(res.is_err());
+        assert!(Config::from_env("TEST").is_err());
     }
 }
 
@@ -386,7 +371,7 @@ fn test_serde_values() {
         clean_env();
         env::set_var("TEST_VALUE1", r#"{"foo": "bar"}"#);
         env::set_var("TEST_VALUE2", r#"{"bar": "example", "baz": 42}"#);
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert_eq!(config.value1, serde_json::json!({ "foo": "bar"}));
         assert_eq!(config.value2.bar, "example");
         assert_eq!(config.value2.baz, 42);
@@ -396,13 +381,10 @@ fn test_serde_values() {
     {
         clean_env();
         env::set_var("TEST_VALUE1", "}");
-        let res = Config::with_prefix("TEST");
-        assert!(res.is_err());
-        let err = res.err().unwrap();
-        assert!(matches!(
-            err,
-            envstruct::EnvStructError::ParseEnvError { .. }
-        ));
+        let Err(report) = Config::from_env("TEST") else {
+            panic!("a stray `}}` is no JSON");
+        };
+        assert_eq!(report[0].code(), &Code::Invalid);
     }
 }
 
@@ -419,7 +401,7 @@ fn test_map_values() {
     env::set_var("TEST_ENV_MAP_2", "bar");
     env::set_var("TEST_ENV_MAP_3", "baz");
 
-    let config = Config::with_prefix("TEST").unwrap();
+    let config = Config::from_env("TEST").unwrap();
     println!("config {config:?}");
 
     assert_eq!(config.env_map.get(&1), Some(&"foo".to_string()));
@@ -450,7 +432,7 @@ fn test_map_prefix_boundary() {
         env::set_var("TEST_ENV_MAPPING_X", "bar");
         env::set_var("TEST_ENV_MAP", "baz");
         env::set_var(std::ffi::OsStr::from_bytes(b"TEST_ENV_MAPPING_\xFF"), "qux");
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert_eq!(
             config.env_map.0,
             [(1, "foo".to_string())].into_iter().collect()
@@ -462,7 +444,7 @@ fn test_map_prefix_boundary() {
         clean_env();
         env::set_var("TEST_ENV_MAP_A", "a");
         env::set_var("TEST_ENV_MAPX", "x");
-        let config = StringKeys::with_prefix("TEST").unwrap();
+        let config = StringKeys::from_env("TEST").unwrap();
         assert_eq!(
             config.env_map.0,
             [("A".to_string(), "a".to_string())].into_iter().collect()
@@ -473,7 +455,7 @@ fn test_map_prefix_boundary() {
     {
         clean_env();
         env::set_var("TEST_ENV_MAP__2", "foo");
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert_eq!(
             config.env_map.0,
             [(2, "foo".to_string())].into_iter().collect()
@@ -485,7 +467,7 @@ fn test_map_prefix_boundary() {
         clean_env();
         env::set_var("FOO", "1");
         env::set_var("BAR_BAZ", "2");
-        let map = EnvMap::<String, i32>::new().unwrap();
+        let map = EnvMap::<String, i32>::from_env("").unwrap();
         assert_eq!(
             map.0,
             [("FOO".to_string(), 1), ("BAR_BAZ".to_string(), 2)]
@@ -512,7 +494,7 @@ fn test_map_non_utf8_names() {
         clean_env();
         env::set_var("TEST_ENV_MAP_1", "foo");
         env::set_var(std::ffi::OsStr::from_bytes(b"OTHER_\xFF"), "bar");
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert_eq!(config.env_map.len(), 1);
         assert_eq!(config.env_map.get(&1), Some(&"foo".to_string()));
     }
@@ -521,11 +503,10 @@ fn test_map_non_utf8_names() {
     {
         clean_env();
         env::set_var(std::ffi::OsStr::from_bytes(b"TEST_ENV_MAP_\xFF"), "bar");
-        let res = Config::with_prefix("TEST");
-        assert!(matches!(
-            res.err().unwrap(),
-            envstruct::EnvStructError::InvalidKeyFormat(_)
-        ));
+        let Err(report) = Config::from_env("TEST") else {
+            panic!("a key that is not unicode is an error");
+        };
+        assert_eq!(report[0].code(), &Code::InvalidKey);
     }
 
     clean_env();
@@ -541,21 +522,17 @@ fn test_std_duration_values() {
 
     clean_env();
     env::set_var("TEST_TIMEOUT", "1.5");
-    let config = Config::with_prefix("TEST").unwrap();
+    let config = Config::from_env("TEST").unwrap();
     assert_eq!(config.timeout, std::time::Duration::from_millis(1500));
 
     // values `Duration::from_secs_f64` would panic on
     for value in ["-1", "NaN", "inf", "1e300"] {
         clean_env();
         env::set_var("TEST_TIMEOUT", value);
-        let res = Config::with_prefix("TEST");
-        assert!(
-            matches!(
-                res.err().unwrap(),
-                envstruct::EnvStructError::ParseEnvError { .. }
-            ),
-            "{value}"
-        );
+        let Err(report) = Config::from_env("TEST") else {
+            panic!("`{value}` must not parse as a `Duration`");
+        };
+        assert_eq!(report[0].code(), &Code::Invalid, "{value}");
     }
 }
 
@@ -584,7 +561,7 @@ fn test_container_values() {
     env::set_var("TEST_MAP_STR_STR", "a=b;c=d;e=f;");
     env::set_var("TEST_MAP_STR_INT", "a=1;b=2;c=3");
     env::set_var("TEST_MAP_STR_VEC_OF_BOOL", "a=true,false;b=true,true");
-    let config = Config::with_prefix("TEST").unwrap();
+    let config = Config::from_env("TEST").unwrap();
     println!("config {config:?}");
 
     assert_eq!(config.vec_of_strings, vec!["foo", "bar", "baz"]);
@@ -637,7 +614,7 @@ fn test_rc_value() {
 
     clean_env();
     env::set_var("TEST_MODE1", "remote");
-    let config = Config::with_prefix("TEST").unwrap();
+    let config = Config::from_env("TEST").unwrap();
     assert_eq!(*config.mode1, RunMode::remote);
     assert_eq!(*config.mode2, RunMode::remote);
 }
@@ -698,7 +675,7 @@ fn test_default_value() {
     clean_env();
     env::set_var("TEST_MODE4", "one");
     env::set_var("TEST_MODE5", "two");
-    let config = Config::with_prefix("TEST").unwrap();
+    let config = Config::from_env("TEST").unwrap();
     assert!(!config.value1);
     assert!(config.value2);
     assert_eq!(config.value3, 69);
@@ -721,7 +698,7 @@ fn test_flatten_enum() {
 
     clean_env();
     env::set_var("TEST", "remote");
-    let config = Config::with_prefix("TEST").unwrap();
+    let config = Config::from_env("TEST").unwrap();
     assert_eq!(config.mode, RunMode::remote);
 }
 
@@ -755,7 +732,7 @@ fn test_flatten_struct() {
     clean_env();
     env::set_var("TEST_DSN", "dsn://localhost/?");
     env::set_var("TEST_SECRET", "secret");
-    let config = Config::with_prefix("TEST").unwrap();
+    let config = Config::from_env("TEST").unwrap();
 
     // The `dsn` field of `db1` is expected to be populated from the environment variable
     // `TEST_DSN`, so the assertion checks if `config.db1.dsn` equals "dsn://localhost/?".
@@ -788,15 +765,12 @@ fn test_with_override() {
             _vars: &EnvVars,
             _var_name: impl AsRef<str>,
             _default: Option<&str>,
-        ) -> Result<String, EnvStructError> {
+        ) -> Result<String, Issue> {
             Ok("override value".to_string())
         }
 
-        fn get_env_entries(
-            prefix: impl AsRef<str>,
-            default: Option<&str>,
-        ) -> Result<Vec<EnvEntry>, EnvStructError> {
-            String::get_env_entries(prefix, default)
+        fn get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Vec<EnvEntry> {
+            <String as EnvParsePrimitive>::get_env_entries(prefix, default)
         }
     }
 
@@ -809,7 +783,7 @@ fn test_with_override() {
     clean_env();
     env::set_var("TEST_VALUE1", "foo");
     env::set_var("TEST_DB", r#"{"dsn": "localhost", "secret": "my secret"}"#);
-    let config = Config::with_prefix("TEST").unwrap();
+    let config = Config::from_env("TEST").unwrap();
     assert_eq!(config.value1, "override value");
     assert_eq!(config.db.dsn, "localhost");
 }
@@ -846,7 +820,7 @@ fn test_usage_output() {
     }
 
     clean_env();
-    let usage = Config::usage_with_prefix("TEST").unwrap();
+    let usage = Config::usage("TEST");
     println!("usage: \n{usage}");
     assert_eq!(
         usage,
@@ -911,14 +885,14 @@ fn test_optional_struct() {
         pub ttl: u64,
     }
 
-    let usage = Config::usage_with_prefix("TEST").unwrap();
+    let usage = Config::usage("TEST");
     println!("usage: \n{usage}");
 
     // all fields are expected to be optional, not required, and flatten
     // does not trigger any errors.
     {
         clean_env();
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert!(config.foo.is_none());
         assert!(config.bar.is_none());
     }
@@ -927,7 +901,7 @@ fn test_optional_struct() {
     {
         clean_env();
         env::set_var("TEST_BAR_NAME", "bar");
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert!(config.foo.is_none());
         assert!(config.bar.is_some());
     }
@@ -936,12 +910,11 @@ fn test_optional_struct() {
     {
         clean_env();
         env::set_var("TEST_BAZ_TTL", "42");
-        let res = Config::with_prefix("TEST");
+        let res = Config::from_env("TEST");
         println!("res: {res:?}");
-        assert!(res.is_err());
-        assert!(matches!(
-            res.err().unwrap(),
-            envstruct::EnvStructError::MissingEnvVar { .. }
-        ));
+        let Err(report) = res else {
+            panic!("`TEST_BAZ_DSN` is required once `TEST_BAZ_TTL` is set");
+        };
+        assert_eq!(report[0].code(), &Code::Missing);
     }
 }

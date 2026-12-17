@@ -9,9 +9,25 @@ struct Ftps {
     pasv_max: u16,
 }
 
-impl From<Ftps> for u16 {
-    fn from(ftps: Ftps) -> Self {
-        ftps.port
+/// A `with` parser for `App::mirror`: one variable read as a plain port number.
+struct Port;
+
+impl Port {
+    fn parse_from_env_vars(
+        vars: &EnvVars,
+        var_name: impl AsRef<str>,
+        default: Option<&str>,
+    ) -> Result<u16, Issue> {
+        read_var(
+            vars,
+            var_name.as_ref(),
+            default,
+            <u16 as EnvParsePrimitive>::parse,
+        )
+    }
+
+    fn get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Vec<EnvEntry> {
+        <u16 as EnvParsePrimitive>::get_env_entries(prefix, default)
     }
 }
 
@@ -25,7 +41,7 @@ struct App {
     cache: u16,
     ftps: Ftps,
     replica: Option<Ftps>,
-    #[env(with = Ftps)]
+    #[env(with = Port)]
     mirror: u16,
 }
 
@@ -68,7 +84,7 @@ fn a_dotted_path_names_the_variable_of_a_nested_field() {
 #[test]
 fn a_field_read_with_its_own_parser_is_not_entered() {
     assert_eq!(App::env_var("APP", "mirror").as_deref(), Some("APP_MIRROR"));
-    // catches: delegating a rest to the parser's type, which would give `APP_MIRROR_PASV_MAX`
+    // catches: delegating a rest past a `with` field, which would give `APP_MIRROR_PASV_MAX`
     assert_eq!(App::env_var("APP", "mirror.pasv_max"), None);
 }
 
@@ -85,7 +101,7 @@ fn a_tuple_field_is_named_by_its_index() {
 fn refine_range(range: &Range, ctx: &mut RefineCtx<'_>) {
     if range.pasv_min > range.pasv_max {
         let var = ctx.var("pasv_min").unwrap();
-        ctx.push(BasicIssue::new(var, BasicCode::Invalid, Severity::Error));
+        ctx.push(Issue::new(var, Code::Invalid, Severity::Error));
     }
 }
 
@@ -102,11 +118,11 @@ struct Range {
 fn a_refine_names_the_variable_a_renamed_field_reads() {
     // catches: `RefineCtx::var` concatenating the field onto the prefix (`APP_PASV_MIN`)
     let vars = EnvVars::from([("APP_MIN", "9"), ("APP_MAX", "2")]);
-    let (value, issues) = Range::safe_parse(&vars, "APP");
+    let (value, report) = Range::parse("APP", &vars);
     assert!(value.is_none());
-    let found: Vec<_> = issues
+    let found: Vec<_> = report
         .iter()
-        .map(|issue| (issue.var(), issue.code(), issue.severity()))
+        .map(|issue| (issue.var(), issue.code().as_str(), issue.severity()))
         .collect();
     assert_eq!(found, vec![("APP_MIN", "invalid", Severity::Error)]);
 }
@@ -148,10 +164,10 @@ struct RawRead {
 #[test]
 fn a_raw_identifier_reads_its_plain_name() {
     // catches: building the variable name from the raw identifier, which gives `APP_R#TYPE`
-    let read = RawRead::with_prefix_from_vars("APP", [("APP_TYPE", "7")]).unwrap();
+    let read = RawRead::from_vars("APP", [("APP_TYPE", "7")]).unwrap();
     assert_eq!(read.r#type, 7);
     assert_eq!(RawRead::env_var("APP", "type").as_deref(), Some("APP_TYPE"));
-    let usage = RawRead::usage_with_prefix("APP").unwrap();
+    let usage = RawRead::usage("APP");
     assert!(usage.contains("APP_TYPE"), "{usage}");
     assert!(!usage.contains("R#TYPE"), "{usage}");
 }
