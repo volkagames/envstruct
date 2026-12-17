@@ -37,6 +37,44 @@ mod shadowed {
         () => {};
     }
 
+    /// Modules named like the standard crates: a path without its leading `::` would land here.
+    pub mod std {}
+    pub mod core {}
+
+    /// A trait of the application whose methods share their names with `Default::default`,
+    /// `ToString::to_string` and `Into::into` on the types the fields use: a method call the
+    /// derive makes by name is then ambiguous (E0034), so it must call std's by full path.
+    pub trait Rival: Sized {
+        fn default() -> Self;
+        fn to_string(&self) -> ::std::string::String;
+        fn into(self) -> Self {
+            self
+        }
+    }
+
+    macro_rules! rival {
+        ($($ty:ty),*) => {$(
+            impl Rival for $ty {
+                fn default() -> Self {
+                    <$ty as ::core::default::Default>::default()
+                }
+                fn to_string(&self) -> ::std::string::String {
+                    ::std::string::String::new()
+                }
+            }
+        )*};
+    }
+    rival!(bool, u16, i32, ::std::string::String);
+
+    impl Rival for Mode {
+        fn default() -> Self {
+            Mode::Local
+        }
+        fn to_string(&self) -> ::std::string::String {
+            ::std::string::String::new()
+        }
+    }
+
     /// A derived enum: its `parse` names the result type and the `Ok` variant. `FromStr` and
     /// `Display` are written out, not derived with `strum`: `strum::EnumString` emits a bare `Ok`,
     /// so it is the one derive that cannot be used in this module at all.

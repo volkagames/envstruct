@@ -100,11 +100,13 @@ impl EnvStructFieldReceiver {
                     quote!(::core::option::Option::Some(#str))
                 }
                 DefaultAttr::Type(typ) => {
-                    quote!(::core::option::Option::Some(&#typ.to_string()))
+                    quote!(::core::option::Option::Some(&::std::string::ToString::to_string(&#typ)))
                 }
                 DefaultAttr::Default => {
-                    let ty = normalize_type_path(&self.ty);
-                    quote!(::core::option::Option::Some(&#ty::default().to_string()))
+                    let ty = &self.ty;
+                    quote!(::core::option::Option::Some(&::std::string::ToString::to_string(
+                        &<#ty as ::core::default::Default>::default()
+                    )))
                 }
             })
             .unwrap_or_else(|| quote!(::core::option::Option::None))
@@ -166,13 +168,14 @@ impl ToTokens for EnvStructInputReceiver {
                             }
                         } else if field.secret {
                             quote_spanned! {field.ty.span() =>
-                                #field_name: #field_type::parse_from_env_vars(vars, #var_name_expr, #var_default)
-                                    .map_err(::envstruct::EnvStructError::into_secret)?
-                                    .into()
+                                #field_name: ::core::convert::Into::into(
+                                    #field_type::parse_from_env_vars(vars, #var_name_expr, #var_default)
+                                        .map_err(::envstruct::EnvStructError::into_secret)?
+                                )
                             }
                         } else {
                             quote_spanned! {field.ty.span() =>
-                                #field_name: #field_type::parse_from_env_vars(vars, #var_name_expr, #var_default)?.into()
+                                #field_name: ::core::convert::Into::into(#field_type::parse_from_env_vars(vars, #var_name_expr, #var_default)?)
                             }
                         }
 
