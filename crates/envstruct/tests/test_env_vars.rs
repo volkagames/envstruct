@@ -19,21 +19,22 @@ fn test_from_vars_primitives() {
         pub log_level: String,
     }
 
-    let config = Config::from_vars([("PORT", "8080"), ("HOSTS", "a, b")]).unwrap();
+    let config = Config::from_vars("", [("PORT", "8080"), ("HOSTS", "a, b")]).unwrap();
     assert_eq!(config.port, 8080);
     assert_eq!(config.hosts, vec!["a", "b"]);
     assert_eq!(config.log_level, "info");
 
-    let config =
-        Config::with_prefix_from_vars("APP", [("APP_PORT", "1"), ("APP_HOSTS", "c")]).unwrap();
+    let config = Config::from_vars("APP", [("APP_PORT", "1"), ("APP_HOSTS", "c")]).unwrap();
     assert_eq!(config.port, 1);
     assert_eq!(config.hosts, vec!["c"]);
 
-    let res = Config::from_vars([("PORT", "nan"), ("HOSTS", "a")]);
-    assert!(matches!(
-        res.err().unwrap(),
-        EnvStructError::ParseEnvError { var_name, .. } if var_name == "PORT"
-    ));
+    let Err(report) = Config::from_vars("", [("PORT", "nan"), ("HOSTS", "a")]) else {
+        panic!("`nan` is no port");
+    };
+    assert_eq!(
+        (report[0].var(), report[0].code()),
+        ("PORT", &Code::Invalid)
+    );
 }
 
 #[test]
@@ -45,11 +46,13 @@ fn test_from_vars_ignores_process_env() {
 
     // `PATH` is set in any process that runs the tests
     assert!(std::env::var_os("PATH").is_some());
-    let res = Config::from_vars(Vec::<(String, String)>::new());
-    assert!(matches!(
-        res.err().unwrap(),
-        EnvStructError::MissingEnvVar(var_name) if var_name == "PATH"
-    ));
+    let Err(report) = Config::from_vars("", Vec::<(String, String)>::new()) else {
+        panic!("a fixed set reads no process variable, `PATH` included");
+    };
+    assert_eq!(
+        (report[0].var(), report[0].code()),
+        ("PATH", &Code::Missing)
+    );
 }
 
 #[test]
@@ -61,7 +64,7 @@ fn test_from_vars_nested() {
         pub timeout: Option<u32>,
     }
 
-    let config = Config::with_prefix_from_vars(
+    let config = Config::from_vars(
         "APP",
         [("APP_DB_DSN", "dsn://main"), ("APP_DB_SECRET", "secret")],
     )
@@ -70,7 +73,7 @@ fn test_from_vars_nested() {
     assert_eq!(config.replica, None);
     assert_eq!(config.timeout, None);
 
-    let config = Config::with_prefix_from_vars(
+    let config = Config::from_vars(
         "APP",
         [
             ("APP_DB_DSN", "dsn://main"),
@@ -85,18 +88,20 @@ fn test_from_vars_nested() {
     assert_eq!(config.timeout, Some(30));
 
     // any variable of an optional struct makes all of its fields required
-    let res = Config::with_prefix_from_vars(
+    let Err(report) = Config::from_vars(
         "APP",
         [
             ("APP_DB_DSN", "dsn://main"),
             ("APP_DB_SECRET", "secret"),
             ("APP_REPLICA_DSN", "dsn://replica"),
         ],
+    ) else {
+        panic!("`APP_REPLICA_SECRET` is required once `APP_REPLICA_DSN` is set");
+    };
+    assert_eq!(
+        (report[0].var(), report[0].code()),
+        ("APP_REPLICA_SECRET", &Code::Missing)
     );
-    assert!(matches!(
-        res.err().unwrap(),
-        EnvStructError::MissingEnvVar(var_name) if var_name == "APP_REPLICA_SECRET"
-    ));
 }
 
 #[test]
@@ -106,7 +111,7 @@ fn test_from_vars_env_map() {
         pub limits: EnvMap<String, u32>,
     }
 
-    let config = Config::with_prefix_from_vars(
+    let config = Config::from_vars(
         "APP",
         [("APP_LIMITS_A", "1"), ("APP_LIMITS_B", "2"), ("OTHER", "3")],
     )
@@ -133,38 +138,46 @@ fn test_from_vars_with() {
             vars: &EnvVars,
             var_name: impl AsRef<str>,
             default: Option<&str>,
-        ) -> Result<u32, EnvStructError> {
-            Ok(u32::parse_from_env_vars(vars, var_name, default)? * 2)
+        ) -> Result<u32, Issue> {
+            let count = read_var(
+                vars,
+                var_name.as_ref(),
+                default,
+                <u32 as EnvParsePrimitive>::parse,
+            )?;
+            Ok(count * 2)
         }
 
-        fn get_env_entries(
-            prefix: impl AsRef<str>,
-            default: Option<&str>,
-        ) -> Result<Vec<EnvEntry>, EnvStructError> {
-            u32::get_env_entries(prefix, default)
+        fn get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Vec<EnvEntry> {
+            <u32 as EnvParsePrimitive>::get_env_entries(prefix, default)
         }
     }
 
-    let config = Config::from_vars([
-        ("DB", r#"{"dsn": "localhost", "secret": "my secret"}"#),
-        ("COUNT", "21"),
-    ])
+    let config = Config::from_vars(
+        "",
+        [
+            ("DB", r#"{"dsn": "localhost", "secret": "my secret"}"#),
+            ("COUNT", "21"),
+        ],
+    )
     .unwrap();
     assert_eq!(config.db.dsn, "localhost");
     assert_eq!(config.count, 42);
 }
 
 #[test]
-fn test_parse_from_env_vars_reuse() {
+fn test_parse_reuse_over_two_prefixes() {
     #[derive(EnvStruct, Debug)]
     pub struct Config {
         pub port: u16,
     }
 
     let vars = EnvVars::from([("A_PORT", "1"), ("B_PORT", "2")]);
-    let a = Config::parse_from_env_vars(&vars, "A", None).unwrap();
-    let b = Config::parse_from_env_vars(&vars, "B", None).unwrap();
-    assert_eq!((a.port, b.port), (1, 2));
+    let (a, report) = Config::parse("A", &vars);
+    assert!(!report.has_errors(), "{report}");
+    let (b, report) = Config::parse("B", &vars);
+    assert!(!report.has_errors(), "{report}");
+    assert_eq!((a.unwrap().port, b.unwrap().port), (1, 2));
 }
 
 #[cfg(unix)]
@@ -177,11 +190,16 @@ fn test_from_vars_non_unicode_value() {
         pub name: String,
     }
 
-    let res = Config::from_vars([(OsString::from("NAME"), OsString::from_vec(vec![0xff]))]);
-    assert!(matches!(
-        res.err().unwrap(),
-        EnvStructError::InvalidVarFormat(var_name) if var_name == "NAME"
-    ));
+    let Err(report) = Config::from_vars(
+        "",
+        [(OsString::from("NAME"), OsString::from_vec(vec![0xff]))],
+    ) else {
+        panic!("a value that is not unicode is an error");
+    };
+    assert_eq!(
+        (report[0].var(), report[0].code()),
+        ("NAME", &Code::NotUnicode)
+    );
 }
 
 #[test]
