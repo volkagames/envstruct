@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.0.1
+
+### Changed
+
+- An issue's text shows a value of more than 64 characters (`SHOWN_VALUE_CHARS`) as its first
+  64, then `…` and its length (`… (262144 characters)`), so a data URI or a JSON document no
+  longer pastes itself whole into every line that reports it. `Issue::value` still gives the
+  value whole.
+
 ## 3.0.0 (2026-12-16)
 
 ### Migrating from 2.x

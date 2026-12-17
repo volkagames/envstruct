@@ -2,9 +2,10 @@
 //!
 //! A parse reads every field, records what is wrong with each as an [`Issue`] and goes on, so a
 //! configuration with three mistakes shows all three at once; the [`Report`] holds them in the
-//! order found. An issue shows the value that does not parse, and its source, the parser's own
-//! error, may quote it too. The value of a `#[env(secret)]` variable is shown nowhere: the issue
-//! holds [`SECRET_VALUE`] instead, its source is replaced and its message dropped.
+//! order found. An issue shows the value that does not parse, its first [`SHOWN_VALUE_CHARS`]
+//! characters when it is longer, and its source, the parser's own error, may quote it too. The
+//! value of a `#[env(secret)]` variable is shown nowhere: the issue holds [`SECRET_VALUE`] instead,
+//! its source is replaced and its message dropped.
 //!
 //! Two attributes shape the result:
 //! - `#[env(gate)]` on a switch field: while the switch is off nothing reads its section, so what
@@ -24,6 +25,26 @@
 
 use crate::*;
 use std::{borrow::Cow, fmt, sync::Arc};
+
+/// The most characters of a value an issue's text shows. A longer value, such as a data URI or a
+/// JSON document, is cut there and marked with `…` and its length, so one issue stays one line a
+/// person reads; [`Issue::value`] keeps the value whole.
+pub const SHOWN_VALUE_CHARS: usize = 64;
+
+/// A value as an issue's text shows it: whole up to [`SHOWN_VALUE_CHARS`], else cut there.
+struct Shown<'a>(&'a str);
+
+impl fmt::Display for Shown<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Some((end, _)) = self.0.char_indices().nth(SHOWN_VALUE_CHARS) else {
+            return f.write_str(self.0);
+        };
+        // `end` is where a character starts, so the slice is always there
+        let head = self.0.get(..end).unwrap_or_default();
+        let total = self.0.chars().count();
+        write!(f, "{head}… ({total} characters)")
+    }
+}
 
 /// How much an issue weighs: an error fails the parse, a warning only reports.
 ///
@@ -137,7 +158,8 @@ impl fmt::Display for Code {
 /// it, as is the convention for `std::error::Error`; a [`Report`] prints it.
 ///
 /// The texts, `X` standing for the variable and `v` for the value, the one without a value
-/// second:
+/// second; a value longer than [`SHOWN_VALUE_CHARS`] characters shows as its first ones, `…`
+/// and its length:
 ///
 /// ```text
 /// Missing         `X` is not set or is empty
@@ -472,12 +494,16 @@ impl Issue {
         let var = &self.var;
         match (&self.code, &self.value) {
             (Code::Missing, _) => write!(f, "`{var}` is not set or is empty"),
-            (Code::Invalid, Some(value)) => write!(f, "`{var}`: value `{value}` does not parse"),
+            (Code::Invalid, Some(value)) => {
+                write!(f, "`{var}`: value `{}` does not parse", Shown(value))
+            }
             (Code::Invalid, None) => write!(f, "`{var}` does not parse"),
-            (Code::Rejected, Some(value)) => write!(f, "`{var}`: value `{value}` is rejected"),
+            (Code::Rejected, Some(value)) => {
+                write!(f, "`{var}`: value `{}` is rejected", Shown(value))
+            }
             (Code::Rejected, None) => write!(f, "`{var}` is rejected"),
             (Code::InvalidDefault, Some(value)) => {
-                write!(f, "`{var}`: default `{value}` does not parse")
+                write!(f, "`{var}`: default `{}` does not parse", Shown(value))
             }
             (Code::InvalidDefault, None) => write!(f, "the default of `{var}` does not parse"),
             (Code::NotUnicode, _) => write!(f, "`{var}` is not valid unicode"),
@@ -1231,6 +1257,54 @@ mod tests {
     fn an_issue_is_small_enough_to_be_an_error_clippy_accepts() {
         // clippy's `result_large_err` flags an error of 128 bytes or more in every `with` parser
         assert!(std::mem::size_of::<Issue>() < 128);
+    }
+
+    /// A value up to the limit is shown whole, one character past it is cut and marked, and
+    /// `value()` still gives it whole. Catches the limit moved by one either way, the cut
+    /// dropped, and the cut taken from `value()` instead of only the text.
+    #[test]
+    fn a_long_value_is_cut_in_the_text_and_kept_whole_in_value() {
+        let at_limit = "a".repeat(SHOWN_VALUE_CHARS);
+        let issue = Issue::error("V", Code::Invalid).with_value(at_limit.clone());
+        assert_eq!(
+            issue.to_string(),
+            format!("`V`: value `{at_limit}` does not parse")
+        );
+
+        let past = "b".repeat(SHOWN_VALUE_CHARS + 1);
+        let issue = Issue::error("V", Code::Rejected).with_value(past.clone());
+        let head = "b".repeat(SHOWN_VALUE_CHARS);
+        let expected = format!(
+            "`V`: value `{head}… ({} characters)` is rejected",
+            SHOWN_VALUE_CHARS + 1
+        );
+        assert_eq!(issue.to_string(), expected);
+        assert_eq!(issue.value(), Some(past.as_str()));
+
+        let default = Issue::error("V", Code::InvalidDefault).with_value(past);
+        assert!(
+            default.to_string().contains(&format!("{head}…")),
+            "{default}"
+        );
+    }
+
+    /// The cut counts characters, not bytes, and lands between two of them: a value of
+    /// two-byte characters keeps as many characters as one of ASCII. Catches a byte count,
+    /// which would show half as many or cut inside a character.
+    #[test]
+    fn a_long_value_is_cut_by_characters() {
+        let value = "é".repeat(SHOWN_VALUE_CHARS + 10);
+        let text = Issue::error("V", Code::Invalid)
+            .with_value(value)
+            .to_string();
+        let head = "é".repeat(SHOWN_VALUE_CHARS);
+        assert!(
+            text.contains(&format!(
+                "`{head}… ({} characters)`",
+                SHOWN_VALUE_CHARS + 10
+            )),
+            "{text}"
+        );
     }
 
     #[test]

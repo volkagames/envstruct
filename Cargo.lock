@@ -126,7 +126,7 @@ dependencies = [
 
 [[package]]
 name = "envstruct"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "bytesize",
  "chrono",
@@ -145,7 +145,7 @@ dependencies = [
 
 [[package]]
 name = "envstruct_derive"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "darling",
  "proc-macro2",
