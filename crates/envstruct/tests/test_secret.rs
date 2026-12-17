@@ -421,7 +421,7 @@ fn every_issue_inside_a_secret_field_has_the_library_text() {
                 "missing",
                 None,
                 false,
-                "`APP_MISSING` is not set".to_owned()
+                "`APP_MISSING` is not set or is empty".to_owned()
             ),
         ]
     );

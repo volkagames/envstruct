@@ -167,14 +167,16 @@ fn test_nested_config_parsing() {
         assert_eq!(config.foo.bar.opt.unwrap(), "other value");
     }
 
-    // empty value
+    // empty value: it counts as unset, so the required `baz` is missing, not an empty string
     {
         clean_env();
         env::set_var("TEST_FOO_BAR_BAZ", "");
         env::set_var("TEST_FOO_BAR_OPT", "");
-        let config = Config::with_prefix("TEST").unwrap();
-        assert_eq!(config.foo.bar.baz, "");
-        assert_eq!(config.foo.bar.opt.unwrap(), "");
+        let res = Config::with_prefix("TEST");
+        assert!(matches!(
+            res.err().unwrap(),
+            envstruct::EnvStructError::MissingEnvVar(name) if name == "TEST_FOO_BAR_BAZ"
+        ));
     }
 
     // undefined value

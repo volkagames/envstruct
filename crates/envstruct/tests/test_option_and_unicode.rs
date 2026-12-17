@@ -192,4 +192,67 @@ mod unicode {
             vec![issue("APP_N", "not_unicode", Severity::Error)]
         );
     }
+
+    /// The value `1` followed by a byte that is not valid unicode.
+    fn bad() -> OsString {
+        OsString::from_vec(vec![0x31, 0xff])
+    }
+
+    // Catches: an empty-value check that drops a value which is not valid unicode, turning the
+    // map entry into no entry and losing the error.
+    #[test]
+    fn a_not_unicode_map_value_is_an_error() {
+        let vars = EnvVars::from([(OsString::from("APP_LABELS_A"), bad())]);
+        let (value, issues) = Labelled::safe_parse(&vars, "APP");
+        assert!(value.is_none());
+        assert_eq!(
+            summary(&issues),
+            vec![issue("APP_LABELS_A", "not_unicode", Severity::Error)]
+        );
+    }
+
+    #[derive(EnvStruct, Debug)]
+    struct Db {
+        host: String,
+        port: u16,
+    }
+
+    #[derive(EnvStruct, Debug)]
+    struct App {
+        db: Option<Db>,
+    }
+
+    // Catches: an empty-value check that counts a value which is not valid unicode as unset, so
+    // the nested optional struct became a silent `None`.
+    #[test]
+    fn a_not_unicode_value_makes_a_nested_option_present() {
+        let vars = EnvVars::from([
+            (OsString::from("APP_DB_HOST"), bad()),
+            (OsString::from("APP_DB_PORT"), OsString::from("1")),
+        ]);
+        let (value, issues) = App::safe_parse(&vars, "APP");
+        assert!(value.is_none());
+        assert_eq!(
+            summary(&issues),
+            vec![issue("APP_DB_HOST", "not_unicode", Severity::Error)]
+        );
+    }
+
+    #[derive(EnvStruct, Debug)]
+    struct Config {
+        port: u16,
+    }
+
+    // Catches: an empty-value check that skips a value which is not valid unicode, so a mistyped
+    // variable holding one was not reported as unknown.
+    #[test]
+    fn a_not_unicode_value_is_still_an_unknown_var() {
+        let vars = EnvVars::from([
+            (OsString::from("APP_PORT"), OsString::from("1")),
+            (OsString::from("APP_PROT"), bad()),
+        ]);
+        let unknown = Config::unknown_vars(&vars, "APP", "APP_").unwrap();
+        let names: Vec<_> = unknown.iter().map(|issue| issue.var()).collect();
+        assert_eq!(names, ["APP_PROT"]);
+    }
 }
