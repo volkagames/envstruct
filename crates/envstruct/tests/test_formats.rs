@@ -6,6 +6,8 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6},
 };
 
+use std::error::Error as _;
+
 use envstruct::prelude::*;
 
 #[derive(EnvStruct, Debug)]
@@ -31,7 +33,7 @@ fn durations_with_units() {
         ("1µs", std::time::Duration::from_micros(1)),
         ("10ns", std::time::Duration::from_nanos(10)),
     ] {
-        let config = Timeout::from_vars([("TIMEOUT", value)]).unwrap();
+        let config = Timeout::from_vars("", [("TIMEOUT", value)]).unwrap();
         assert_eq!(config.timeout, expected, "{value}");
     }
 }
@@ -49,17 +51,16 @@ fn bad_durations_are_refused() {
         "1.5.",
         "1..5",
     ] {
-        let parsed = Timeout::from_vars([("TIMEOUT", value)]);
-        assert!(
-            matches!(parsed, Err(EnvStructError::ParseEnvError { .. })),
-            "`{value}` parsed"
-        );
+        let Err(report) = Timeout::from_vars("", [("TIMEOUT", value)]) else {
+            panic!("`{value}` parsed");
+        };
+        assert_eq!(report[0].code(), &Code::Invalid, "`{value}`");
     }
     // an empty value counts as unset, so the duration parser never sees it: the field is missing
-    assert!(matches!(
-        Timeout::from_vars([("TIMEOUT", "")]),
-        Err(EnvStructError::MissingEnvVar(_))
-    ));
+    let Err(report) = Timeout::from_vars("", [("TIMEOUT", "")]) else {
+        panic!("an empty value parsed");
+    };
+    assert_eq!(report[0].code(), &Code::Missing);
 }
 
 // catches: a declared default taken as the value without running the parser over it,
@@ -72,7 +73,7 @@ fn a_default_duration_with_units() {
         timeout: std::time::Duration,
     }
 
-    let config = Timeout::from_vars::<&str, &str>([]).unwrap();
+    let config = Timeout::from_vars::<&str, &str>("", []).unwrap();
     assert_eq!(config.timeout, std::time::Duration::from_secs(30));
 }
 
@@ -84,7 +85,7 @@ struct Tags {
 // catches: a set regressing to the `;` split, which leaves `a,b` as one element
 #[test]
 fn a_set_splits_on_commas() {
-    let config = Tags::from_vars([("TAGS", "a, b ,c")]).unwrap();
+    let config = Tags::from_vars("", [("TAGS", "a, b ,c")]).unwrap();
     assert_eq!(
         config.tags,
         HashSet::from(["a".to_owned(), "b".to_owned(), "c".to_owned()])
@@ -94,7 +95,7 @@ fn a_set_splits_on_commas() {
 // catches: `;` creeping back in as a set separator: a set read from `a;b` is one item now
 #[test]
 fn a_semicolon_is_no_set_separator() {
-    let config = Tags::from_vars([("TAGS", "a;b")]).unwrap();
+    let config = Tags::from_vars("", [("TAGS", "a;b")]).unwrap();
     assert_eq!(config.tags, HashSet::from(["a;b".to_owned()]));
 }
 
@@ -106,7 +107,7 @@ fn a_btree_set_splits_on_commas() {
         nums: BTreeSet<u16>,
     }
 
-    let config = Nums::from_vars([("NUMS", "3,1,2")]).unwrap();
+    let config = Nums::from_vars("", [("NUMS", "3,1,2")]).unwrap();
     assert_eq!(config.nums, BTreeSet::from([1, 2, 3]));
 }
 
@@ -118,7 +119,7 @@ fn a_vec_deque_splits_on_commas() {
         nums: VecDeque<u16>,
     }
 
-    let config = Nums::from_vars([("NUMS", "3,1,2")]).unwrap();
+    let config = Nums::from_vars("", [("NUMS", "3,1,2")]).unwrap();
     assert_eq!(config.nums, VecDeque::from([3, 1, 2]));
 }
 
@@ -147,7 +148,7 @@ fn friendly_booleans() {
         ("off", false),
         ("OFF", false),
     ] {
-        let config = Flag::from_vars([("ON", value)]).unwrap();
+        let config = Flag::from_vars("", [("ON", value)]).unwrap();
         assert_eq!(config.on, expected, "{value}");
     }
 }
@@ -156,17 +157,16 @@ fn friendly_booleans() {
 #[test]
 fn bad_booleans_are_refused() {
     for value in ["maybe", "2"] {
-        let parsed = Flag::from_vars([("ON", value)]);
-        assert!(
-            matches!(parsed, Err(EnvStructError::ParseEnvError { .. })),
-            "`{value}` parsed"
-        );
+        let Err(report) = Flag::from_vars("", [("ON", value)]) else {
+            panic!("`{value}` parsed");
+        };
+        assert_eq!(report[0].code(), &Code::Invalid, "`{value}`");
     }
     // an empty value counts as unset, so the bool parser never sees it: the field is missing
-    assert!(matches!(
-        Flag::from_vars([("ON", "")]),
-        Err(EnvStructError::MissingEnvVar(_))
-    ));
+    let Err(report) = Flag::from_vars("", [("ON", "")]) else {
+        panic!("an empty value parsed");
+    };
+    assert_eq!(report[0].code(), &Code::Missing);
 }
 
 // catches: a new std type left without an impl, so the derive fails or the value
@@ -185,16 +185,19 @@ fn new_std_types_parse() {
         name: OsString,
     }
 
-    let config = Net::from_vars([
-        ("SIZE", "-5"),
-        ("IP", "::1"),
-        ("V4", "127.0.0.1"),
-        ("V6", "::1"),
-        ("SOCKET", "127.0.0.1:8080"),
-        ("SOCKET_V4", "127.0.0.1:80"),
-        ("SOCKET_V6", "[::1]:8080"),
-        ("NAME", "hello world"),
-    ])
+    let config = Net::from_vars(
+        "",
+        [
+            ("SIZE", "-5"),
+            ("IP", "::1"),
+            ("V4", "127.0.0.1"),
+            ("V6", "::1"),
+            ("SOCKET", "127.0.0.1:8080"),
+            ("SOCKET_V4", "127.0.0.1:80"),
+            ("SOCKET_V6", "[::1]:8080"),
+            ("NAME", "hello world"),
+        ],
+    )
     .unwrap();
     assert_eq!(config.size, -5);
     assert_eq!(config.ip, IpAddr::V6(Ipv6Addr::LOCALHOST));
@@ -213,12 +216,13 @@ fn new_std_types_parse() {
     assert_eq!(config.name, OsString::from("hello world"));
 }
 
-/// The parser's own message of a value that does not parse.
-fn cause(err: EnvStructError) -> String {
-    match err {
-        EnvStructError::ParseEnvError { source, .. } => source.to_string(),
-        other => panic!("not a parse error: {other}"),
-    }
+/// The parser's own message of a value that does not parse: the `Code::Invalid` issue's source.
+fn cause(issue: &Issue) -> String {
+    assert_eq!(issue.code(), &Code::Invalid, "`{}`", issue.var());
+    let source = issue
+        .source()
+        .expect("a value that does not parse keeps the parser's error");
+    source.to_string()
 }
 
 // catches: groups added through `f64`, which leaves an exact value a few nanoseconds off, or
@@ -236,7 +240,7 @@ fn durations_are_exact_and_bare_numbers_read_as_before() {
         (".5", std::time::Duration::from_millis(500)),
         ("1e3", std::time::Duration::from_secs(1_000)),
     ] {
-        let config = Timeout::from_vars([("TIMEOUT", value)]).unwrap();
+        let config = Timeout::from_vars("", [("TIMEOUT", value)]).unwrap();
         assert_eq!(config.timeout, expected, "{value}");
     }
 }
@@ -244,24 +248,31 @@ fn durations_are_exact_and_bare_numbers_read_as_before() {
 // catches: groups summed without `checked_add`, which overflows into a wrong value or a panic
 #[test]
 fn a_sum_of_groups_past_the_range_is_refused() {
-    let parsed = Timeout::from_vars([("TIMEOUT", "213503982334601d213503982334601d")]);
-    assert!(matches!(parsed, Err(EnvStructError::ParseEnvError { .. })));
+    let Err(report) = Timeout::from_vars("", [("TIMEOUT", "213503982334601d213503982334601d")])
+    else {
+        panic!("a sum past the range parsed");
+    };
+    assert_eq!(report[0].code(), &Code::Invalid);
 }
 
 // catches: the error texts the owner gave changed, or a value with spaces around a boolean refused
 #[test]
 fn refusals_say_what_is_expected() {
-    let err = Timeout::from_vars([("TIMEOUT", "1x")]).unwrap_err();
+    let Err(report) = Timeout::from_vars("", [("TIMEOUT", "1x")]) else {
+        panic!("`1x` parsed");
+    };
     assert_eq!(
-        cause(err),
+        cause(&report[0]),
         "`1x` is not a duration: expected seconds (`90`) or a number with a unit (`30s`, `1h30m`, `250ms`)"
     );
-    let err = Flag::from_vars([("ON", "maybe")]).unwrap_err();
+    let Err(report) = Flag::from_vars("", [("ON", "maybe")]) else {
+        panic!("`maybe` parsed");
+    };
     assert_eq!(
-        cause(err),
+        cause(&report[0]),
         "`maybe` is not a boolean: expected true/false, 1/0, yes/no or on/off"
     );
-    assert!(Flag::from_vars([("ON", " yes ")]).unwrap().on);
+    assert!(Flag::from_vars("", [("ON", " yes ")]).unwrap().on);
 }
 
 #[derive(EnvStruct, Debug)]
@@ -282,12 +293,12 @@ struct MailRoot {
 fn a_gate_is_switched_off_by_zero_and_off() {
     for value in ["0", "off", "No"] {
         let vars = EnvVars::from([("APP_MAIL_ENABLED", value)]);
-        let (value_parsed, issues) = MailRoot::safe_parse(&vars, "APP");
+        let (value_parsed, report) = MailRoot::parse("APP", &vars);
         assert!(value_parsed.is_some(), "{value}");
-        assert!(issues.is_empty(), "{value}");
+        assert!(report.is_empty(), "{value}");
     }
     let vars = EnvVars::from([("APP_MAIL_ENABLED", "1")]);
-    let (value_parsed, _) = MailRoot::safe_parse(&vars, "APP");
+    let (value_parsed, _) = MailRoot::parse("APP", &vars);
     assert!(value_parsed.is_none());
 }
 
@@ -298,6 +309,6 @@ fn a_set_merges_a_repeated_item() {
     struct Tags {
         tags: HashSet<String>,
     }
-    let config = Tags::from_vars([("TAGS", "a,a,b")]).unwrap();
+    let config = Tags::from_vars("", [("TAGS", "a,a,b")]).unwrap();
     assert_eq!(config.tags, HashSet::from(["a".to_owned(), "b".to_owned()]));
 }

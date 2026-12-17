@@ -15,7 +15,7 @@ fn test_non_zero() {
     {
         env::set_var("TEST_NON_ZERO_NUMBER", "42");
 
-        let config = Config::with_prefix("TEST").unwrap();
+        let config = Config::from_env("TEST").unwrap();
         assert_eq!(config.non_zero_number, NonZeroU64::new(42).unwrap());
     }
 
@@ -23,25 +23,21 @@ fn test_non_zero() {
     {
         env::set_var("TEST_NON_ZERO_NUMBER", "0");
 
-        let parse_result = Config::with_prefix("TEST");
-        assert!(parse_result.is_err());
+        let Err(report) = Config::from_env("TEST") else {
+            panic!("`0` is no non-zero number");
+        };
         // source = std's ParseIntError
-        assert!(matches!(
-            parse_result.err().unwrap(),
-            envstruct::EnvStructError::ParseEnvError { .. }
-        ));
+        assert_eq!(report[0].code(), &Code::Invalid);
     }
 
     // expect error
     {
         env::set_var("TEST_NON_ZERO_NUMBER", "-1");
 
-        let parse_result = Config::with_prefix("TEST");
-        assert!(parse_result.is_err());
+        let Err(report) = Config::from_env("TEST") else {
+            panic!("`-1` is no non-zero number");
+        };
         // source = InvalidDigit
-        assert!(matches!(
-            parse_result.err().unwrap(),
-            envstruct::EnvStructError::ParseEnvError { .. }
-        ));
+        assert_eq!(report[0].code(), &Code::Invalid);
     }
 }

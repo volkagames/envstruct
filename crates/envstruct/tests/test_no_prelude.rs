@@ -62,9 +62,9 @@ mod user {
 fn the_derive_compiles_and_parses_with_only_the_derive_imported() {
     // catches: generated code that resolves a trait function only through the user's prelude
     // import: `mod user` would not compile, and nothing here could run
-    use envstruct::{EnvParseNested, EnvStructIssues};
+    use envstruct::EnvStruct;
 
-    let root = user::Root::with_prefix_from_vars(
+    let root = user::Root::from_vars(
         "APP",
         [
             ("APP_PORT", "8080"),
@@ -91,7 +91,7 @@ fn the_derive_compiles_and_parses_with_only_the_derive_imported() {
     assert_eq!(root.blob, vec![1, 2]);
     assert_eq!(root.mode, user::Mode::Remote);
 
-    // the same full set through the issue-collecting parse
+    // the same full set through `parse`, which gives the value and the report
     let vars = envstruct::EnvVars::from([
         ("APP_PORT", "8080"),
         ("APP_NAME", "node-1"),
@@ -104,8 +104,8 @@ fn the_derive_compiles_and_parses_with_only_the_derive_imported() {
         ("APP_BLOB", "[1,2]"),
         ("APP_MODE", "remote"),
     ]);
-    let (root, issues) = user::Root::safe_parse(&vars, "APP");
-    assert!(root.is_some(), "{issues:?}");
+    let (root, report) = user::Root::parse("APP", &vars);
+    assert!(root.is_some(), "{report:?}");
 }
 
 // catches: a public type reachable only through the prelude, which a user who imports by path
