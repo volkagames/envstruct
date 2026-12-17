@@ -154,6 +154,8 @@ A variable set to an empty value, or to whitespace only, counts as unset; compos
 | an `Option` | `None` |
 | a required field | `missing` |
 | a map entry | skipped |
+| every variable of a nested `Option<Struct>` | `None` |
+| a variable `unknown_vars` would list | not listed |
 
 A declared `default = ""` is the program's own value and still applies: a field with it takes that empty default, as with any unset variable.
 

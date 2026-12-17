@@ -120,7 +120,7 @@ pub trait EnvParsePrimitive {
     /// # Arguments
     ///
     /// * `var_name` - The name of the environment variable.
-    /// * `default` - An optional default value if the environment variable is not set.
+    /// * `default` - An optional default value if the environment variable is not set or is empty.
     ///
     /// # Returns
     ///
@@ -145,7 +145,7 @@ pub trait EnvParsePrimitive {
     ///
     /// * `vars` - The variables to read from.
     /// * `var_name` - The name of the environment variable.
-    /// * `default` - An optional default value if the environment variable is not set.
+    /// * `default` - An optional default value if the environment variable is not set or is empty.
     ///
     /// # Returns
     ///

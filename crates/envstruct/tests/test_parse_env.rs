@@ -175,7 +175,7 @@ fn test_nested_config_parsing() {
         let res = Config::with_prefix("TEST");
         assert!(matches!(
             res.err().unwrap(),
-            envstruct::EnvStructError::MissingEnvVar { .. }
+            envstruct::EnvStructError::MissingEnvVar(name) if name == "TEST_FOO_BAR_BAZ"
         ));
     }
 

@@ -181,7 +181,7 @@ pub fn has_errors(issues: &[Box<dyn Issue>]) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BasicCode {
-    /// A variable with no default is not set.
+    /// A variable with no default is not set or is empty.
     Missing,
     /// A variable's value does not parse.
     Invalid,

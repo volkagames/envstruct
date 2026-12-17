@@ -59,7 +59,8 @@ impl<T: for<'a> serde::de::Deserialize<'a>> WithJson<T> {
     /// # Arguments
     ///
     /// * `var_name` - The name of the environment variable.
-    /// * `default` - An optional default value to use if the environment variable is not set.
+    /// * `default` - An optional default value to use if the environment variable is not set or is
+    ///   empty.
     ///
     /// # Returns
     ///
@@ -93,7 +94,8 @@ impl<T: for<'a> serde::de::Deserialize<'a>> WithJson<T> {
     ///
     /// * `vars` - The variables to read from.
     /// * `var_name` - The name of the environment variable.
-    /// * `default` - An optional default value to use if the environment variable is not set.
+    /// * `default` - An optional default value to use if the environment variable is not set or is
+    ///   empty.
     ///
     /// # Returns
     ///
@@ -129,7 +131,8 @@ impl<T: for<'a> serde::de::Deserialize<'a>> WithJson<T> {
     /// # Arguments
     ///
     /// * `prefix` - A prefix to use for the environment variable names.
-    /// * `default` - An optional default value to use if the environment variable is not set.
+    /// * `default` - An optional default value to use if the environment variable is not set or is
+    ///   empty.
     ///
     /// # Returns
     ///

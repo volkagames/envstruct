@@ -122,13 +122,40 @@ struct Ports {
 // entry being skipped as unset.
 #[test]
 fn an_empty_value_is_no_map_entry() {
-    let config =
-        Ports::with_prefix_from_vars("APP", [("APP_PORTS_HTTP", "80"), ("APP_PORTS_HTTPS", "")])
-            .unwrap();
-    assert_eq!(config.ports.len(), 1);
-    // the accepted case beside it: a non-empty entry is the one entry
-    assert_eq!(config.ports.get("HTTP"), Some(&80));
-    assert_eq!(config.ports.get("HTTPS"), None);
+    for empty in ["", "  "] {
+        let config = Ports::with_prefix_from_vars(
+            "APP",
+            [("APP_PORTS_HTTP", "80"), ("APP_PORTS_HTTPS", empty)],
+        )
+        .unwrap();
+        assert_eq!(config.ports.len(), 1, "{empty:?}");
+        // the accepted case beside it: a non-empty entry is the one entry
+        assert_eq!(config.ports.get("HTTP"), Some(&80), "{empty:?}");
+        assert_eq!(config.ports.get("HTTPS"), None, "{empty:?}");
+    }
+}
+
+#[derive(EnvStruct, Debug)]
+struct Labels {
+    labels: Option<EnvMap<String, u16>>,
+}
+
+// catches: an optional map counting an entry left empty as set, so all-empty `APP_LABELS_*` gave
+// `Some` of an empty map instead of `None`.
+#[test]
+fn an_optional_map_with_only_empty_entries_is_none() {
+    let vars = EnvVars::from([("APP_LABELS_A", ""), ("APP_LABELS_B", " ")]);
+    let (value, issues) = Labels::safe_parse(&vars, "APP");
+    assert!(value.unwrap().labels.is_none());
+    assert!(issues.is_empty());
+
+    // the accepted case beside it: one entry really set makes the map present
+    let vars = EnvVars::from([("APP_LABELS_A", "1"), ("APP_LABELS_B", "")]);
+    let (value, issues) = Labels::safe_parse(&vars, "APP");
+    assert!(issues.is_empty());
+    let labels = value.unwrap().labels.unwrap();
+    assert_eq!(labels.len(), 1);
+    assert_eq!(labels.get("A"), Some(&1));
 }
 
 #[derive(EnvStruct, Debug)]
@@ -147,10 +174,12 @@ struct App {
 // `None`.
 #[test]
 fn a_nested_option_with_only_empty_values_is_none() {
-    let vars = EnvVars::from([("APP_DB_HOST", ""), ("APP_DB_PORT", "")]);
-    let (value, issues) = App::safe_parse(&vars, "APP");
-    assert!(value.unwrap().db.is_none());
-    assert!(issues.is_empty());
+    for empty in ["", "  "] {
+        let vars = EnvVars::from([("APP_DB_HOST", empty), ("APP_DB_PORT", empty)]);
+        let (value, issues) = App::safe_parse(&vars, "APP");
+        assert!(value.unwrap().db.is_none(), "{empty:?}");
+        assert!(issues.is_empty(), "{empty:?}");
+    }
 
     // the accepted case beside it: one variable really set makes the section present, and an
     // empty or absent second one is `missing`, not skipped
@@ -178,10 +207,12 @@ struct Config {
 // value counts as unset, so the variable was never meant to be read and is not unknown either.
 #[test]
 fn an_empty_value_is_not_an_unknown_var() {
-    let vars = EnvVars::from([("APP_PORT", "1"), ("APP_PROT", ""), ("APP_TYPO", "1")]);
-    let unknown = Config::unknown_vars(&vars, "APP", "APP_").unwrap();
-    let names: Vec<_> = unknown.iter().map(|issue| issue.var()).collect();
-    assert_eq!(names, ["APP_TYPO"]);
+    for empty in ["", "  "] {
+        let vars = EnvVars::from([("APP_PORT", "1"), ("APP_PROT", empty), ("APP_TYPO", "1")]);
+        let unknown = Config::unknown_vars(&vars, "APP", "APP_").unwrap();
+        let names: Vec<_> = unknown.iter().map(|issue| issue.var()).collect();
+        assert_eq!(names, ["APP_TYPO"], "{empty:?}");
+    }
 
     // the accepted case beside it: a typo with a real value is still listed
     let vars = EnvVars::from([("APP_PORT", "1"), ("APP_PROT", "2")]);
