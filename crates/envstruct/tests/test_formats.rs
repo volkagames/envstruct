@@ -3,7 +3,7 @@
 use std::{
     collections::{BTreeSet, HashSet, VecDeque},
     ffi::OsString,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6},
 };
 
 use envstruct::prelude::*;
@@ -171,6 +171,7 @@ fn new_std_types_parse() {
         v4: Ipv4Addr,
         v6: Ipv6Addr,
         socket: SocketAddr,
+        socket_v4: SocketAddrV4,
         socket_v6: SocketAddrV6,
         name: OsString,
     }
@@ -181,6 +182,7 @@ fn new_std_types_parse() {
         ("V4", "127.0.0.1"),
         ("V6", "::1"),
         ("SOCKET", "127.0.0.1:8080"),
+        ("SOCKET_V4", "127.0.0.1:80"),
         ("SOCKET_V6", "[::1]:8080"),
         ("NAME", "hello world"),
     ])
@@ -194,9 +196,99 @@ fn new_std_types_parse() {
         "127.0.0.1:8080".parse::<SocketAddr>().unwrap(),
         "127.0.0.1:8080"
     );
+    assert_eq!(config.socket_v4, SocketAddrV4::new(Ipv4Addr::LOCALHOST, 80));
     assert_eq!(
         config.socket_v6,
         "[::1]:8080".parse::<SocketAddrV6>().unwrap()
     );
     assert_eq!(config.name, OsString::from("hello world"));
+}
+
+/// The parser's own message of a value that does not parse.
+fn cause(err: EnvStructError) -> String {
+    match err {
+        EnvStructError::ParseEnvError { source, .. } => source.to_string(),
+        other => panic!("not a parse error: {other}"),
+    }
+}
+
+// catches: groups added through `f64`, which leaves an exact value a few nanoseconds off, or
+// a bare number no longer read as `f64` reads it (`.5`, `1e3`)
+#[test]
+fn durations_are_exact_and_bare_numbers_read_as_before() {
+    for (value, expected) in [
+        (
+            "21372101618ms",
+            std::time::Duration::from_millis(21_372_101_618),
+        ),
+        ("1.1s", std::time::Duration::from_millis(1_100)),
+        ("0.000000001s", std::time::Duration::from_nanos(1)),
+        ("1μs", std::time::Duration::from_micros(1)),
+        (".5", std::time::Duration::from_millis(500)),
+        ("1e3", std::time::Duration::from_secs(1_000)),
+    ] {
+        let config = Timeout::from_vars([("TIMEOUT", value)]).unwrap();
+        assert_eq!(config.timeout, expected, "{value}");
+    }
+}
+
+// catches: groups summed without `checked_add`, which overflows into a wrong value or a panic
+#[test]
+fn a_sum_of_groups_past_the_range_is_refused() {
+    let parsed = Timeout::from_vars([("TIMEOUT", "213503982334601d213503982334601d")]);
+    assert!(matches!(parsed, Err(EnvStructError::ParseEnvError { .. })));
+}
+
+// catches: the error texts the owner gave changed, or a value with spaces around a boolean refused
+#[test]
+fn refusals_say_what_is_expected() {
+    let err = Timeout::from_vars([("TIMEOUT", "1x")]).unwrap_err();
+    assert_eq!(
+        cause(err),
+        "`1x` is not a duration: expected seconds (`90`) or a number with a unit (`30s`, `1h30m`, `250ms`)"
+    );
+    let err = Flag::from_vars([("ON", "maybe")]).unwrap_err();
+    assert_eq!(
+        cause(err),
+        "`maybe` is not a boolean: expected true/false, 1/0, yes/no or on/off"
+    );
+    assert!(Flag::from_vars([("ON", " yes ")]).unwrap().on);
+}
+
+#[derive(EnvStruct, Debug)]
+struct Mail {
+    #[env(gate)]
+    enabled: bool,
+    port: u16,
+}
+
+#[derive(EnvStruct, Debug)]
+struct MailRoot {
+    mail: Mail,
+}
+
+// catches: a gate read by its own parser rather than `bool`'s, so `0` and `off` do not switch
+// a section off
+#[test]
+fn a_gate_is_switched_off_by_zero_and_off() {
+    for value in ["0", "off", "No"] {
+        let vars = EnvVars::from([("APP_MAIL_ENABLED", value)]);
+        let (value_parsed, issues) = MailRoot::safe_parse(&vars, "APP");
+        assert!(value_parsed.is_some(), "{value}");
+        assert!(issues.is_empty(), "{value}");
+    }
+    let vars = EnvVars::from([("APP_MAIL_ENABLED", "1")]);
+    let (value_parsed, _) = MailRoot::safe_parse(&vars, "APP");
+    assert!(value_parsed.is_none());
+}
+
+// catches: a set that refuses a repeated item the way a map refuses a repeated key
+#[test]
+fn a_set_merges_a_repeated_item() {
+    #[derive(EnvStruct, Debug)]
+    struct Tags {
+        tags: HashSet<String>,
+    }
+    let config = Tags::from_vars([("TAGS", "a,a,b")]).unwrap();
+    assert_eq!(config.tags, HashSet::from(["a".to_owned(), "b".to_owned()]));
 }

@@ -64,8 +64,8 @@ still stop at the first failure and run no `refine` and no `gate`.
   struct holding one derives them; `Default` lets it stand in a section a `gate` switches off.
 - `std::time::Duration` takes units (`30s`, `1h30m`, `250ms`); a bare number is still seconds.
 - `bool` takes `1/0`, `yes/no` and `on/off`, in any case.
-- `isize`, `BTreeSet`, `VecDeque`, `OsString` and the `std::net` addresses parse;
-  `EnvJson::into_inner`.
+- `isize`, `BTreeSet`, `VecDeque`, `OsString` (a valid unicode value) and the `std::net` addresses
+  parse; `EnvJson::into_inner`.
 
 `#[env(secret)]` marks a field whose variables hold secrets, in both parses. Their values are shown
 nowhere the library shows a value: not in errors, not in issues, not in the usage table. What the

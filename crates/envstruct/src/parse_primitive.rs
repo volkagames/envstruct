@@ -439,19 +439,24 @@ impl EnvParsePrimitive for jiff::SignedDuration {
     }
 }
 
-/// The units of a duration and the seconds each holds. Gregorian averages, so that
-/// one string means the same here as in `humantime`. Longest names first: a scanner
-/// must not read the `m` of `ms` as minutes.
-const DURATION_UNITS: [(&str, f64); 8] = [
-    ("µs", 1e-6),
-    ("ns", 1e-9),
-    ("us", 1e-6),
-    ("ms", 1e-3),
-    ("s", 1.0),
-    ("m", 60.0),
-    ("h", 3_600.0),
-    ("d", 86_400.0),
+/// The units of a duration and the nanoseconds each holds. Longest names first: a scanner must not
+/// read the `m` of `ms` as minutes. The micro sign (U+00B5) and the Greek mu (U+03BC) look the
+/// same, so both spell microseconds.
+const DURATION_UNITS: [(&str, u128); 9] = [
+    ("µs", 1_000),
+    ("μs", 1_000),
+    ("ns", 1),
+    ("us", 1_000),
+    ("ms", 1_000_000),
+    ("s", 1_000_000_000),
+    ("m", 60_000_000_000),
+    ("h", 3_600_000_000_000),
+    ("d", 86_400_000_000_000),
 ];
+
+/// The most fraction digits a group keeps: a nanosecond of a day is 14 digits, so more change
+/// nothing.
+const DURATION_FRACTION_DIGITS: usize = 18;
 
 fn duration_error(val: &str) -> BoxError {
     format!(
@@ -460,74 +465,82 @@ fn duration_error(val: &str) -> BoxError {
     .into()
 }
 
-/// The value of a leading number — ASCII digits with an optional `.digits` —
-/// and the text after it. A `.` with no digit behind it is not part of the number.
-fn duration_number(val: &str) -> Option<(f64, &str)> {
-    let digits_end = val.find(|c: char| !c.is_ascii_digit()).unwrap_or(val.len());
-    if digits_end == 0 {
+/// A leading number, ASCII digits with an optional `.digits`, as its whole part and its fraction
+/// digits, and the text after it. A `.` with no digit behind it is not part of the number.
+fn duration_number(val: &str) -> Option<(&str, &str, &str)> {
+    let whole_end = val.find(|c: char| !c.is_ascii_digit()).unwrap_or(val.len());
+    if whole_end == 0 {
         return None;
     }
-    let (digits, tail) = val.split_at(digits_end);
-    if let Some(fraction) = tail.strip_prefix('.') {
-        let fraction_end = fraction
-            .find(|c: char| !c.is_ascii_digit())
-            .unwrap_or(fraction.len());
-        if fraction_end == 0 {
-            return None;
-        }
-        let text = &val[..digits_end + 1 + fraction_end];
-        let number = text.parse::<f64>().ok()?;
-        return Some((number, &val[text.len()..]));
+    let (whole, tail) = val.split_at(whole_end);
+    let Some(after_dot) = tail.strip_prefix('.') else {
+        return Some((whole, "", tail));
+    };
+    let fraction_end = after_dot
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(after_dot.len());
+    if fraction_end == 0 {
+        return None;
     }
-    let number = digits.parse::<f64>().ok()?;
-    Some((number, tail))
+    let (fraction, tail) = after_dot.split_at(fraction_end);
+    Some((whole, fraction, tail))
 }
 
-/// The seconds of a leading unit and the text after it.
-fn duration_unit(val: &str) -> Option<(f64, &str)> {
-    for (name, secs) in DURATION_UNITS {
-        let Some(tail) = val.strip_prefix(name) else {
-            continue;
-        };
-        return Some((secs, tail));
-    }
-    None
+/// The nanoseconds of a leading unit and the text after it.
+fn duration_unit(val: &str) -> Option<(u128, &str)> {
+    DURATION_UNITS
+        .iter()
+        .find_map(|(name, nanos)| val.strip_prefix(name).map(|tail| (*nanos, tail)))
 }
 
-/// Seconds (`90`) or one or more `<number><unit>` groups (`30s`, `1h30m`, `250ms`),
-/// whitespace allowed between the groups and between a number and its unit.
+/// The nanoseconds of `whole.fraction` units of `unit` nanoseconds each, exact down to a
+/// nanosecond, the rest dropped; `None` past `u128`.
+fn duration_group(whole: &str, fraction: &str, unit: u128) -> Option<u128> {
+    let whole = whole.parse::<u128>().ok()?.checked_mul(unit)?;
+    let fraction = fraction.get(..DURATION_FRACTION_DIGITS).unwrap_or(fraction);
+    if fraction.is_empty() {
+        return Some(whole);
+    }
+    let scale = 10u128.checked_pow(u32::try_from(fraction.len()).ok()?)?;
+    let part = fraction.parse::<u128>().ok()?.checked_mul(unit)? / scale;
+    whole.checked_add(part)
+}
+
+/// Seconds (`90`, any number `f64` reads) or one or more `<number><unit>` groups (`30s`, `1h30m`,
+/// `250ms`), whitespace allowed between the groups and between a number and its unit. Groups add
+/// up in whole nanoseconds, so `1h30m` is exact.
 fn parse_duration(val: &str) -> Result<std::time::Duration, BoxError> {
-    let mut total = std::time::Duration::ZERO;
-    let mut groups = 0;
-    let mut rest = val.trim();
+    let trimmed = val.trim();
+    let seconds = trimmed.parse::<f64>();
+    if let Ok(seconds) = seconds {
+        // a bare number is seconds, as before units; `try_from_secs_f64` refuses what would panic
+        return std::time::Duration::try_from_secs_f64(seconds).map_err(|_| duration_error(val));
+    }
 
+    let mut total: u128 = 0;
+    let mut rest = trimmed;
     while !rest.is_empty() {
-        let Some((number, tail)) = duration_number(rest) else {
+        let Some((whole, fraction, tail)) = duration_number(rest) else {
             return Err(duration_error(val));
         };
-        let tail = tail.trim_start();
-        if groups == 0 && tail.is_empty() {
-            // a bare number is seconds; `try_from_secs_f64` refuses what would panic it
-            return std::time::Duration::try_from_secs_f64(number).map_err(|_| duration_error(val));
-        }
-        let Some((unit_secs, tail)) = duration_unit(tail) else {
+        let Some((unit, tail)) = duration_unit(tail.trim_start()) else {
             return Err(duration_error(val));
         };
-        // a non-finite product is out of range, so this refuses it too
-        let group = std::time::Duration::try_from_secs_f64(number * unit_secs)
-            .map_err(|_| duration_error(val))?;
-        let Some(sum) = total.checked_add(group) else {
+        let group = duration_group(whole, fraction, unit);
+        let Some(sum) = group.and_then(|group| total.checked_add(group)) else {
             return Err(duration_error(val));
         };
         total = sum;
-        groups += 1;
         rest = tail.trim_start();
     }
 
-    if groups == 0 {
+    // an empty value has no group, and `f64` refused it above
+    if trimmed.is_empty() {
         return Err(duration_error(val));
     }
-    Ok(total)
+    let secs = u64::try_from(total / 1_000_000_000).map_err(|_| duration_error(val))?;
+    let nanos = u32::try_from(total % 1_000_000_000).map_err(|_| duration_error(val))?;
+    Ok(std::time::Duration::new(secs, nanos))
 }
 
 impl EnvParsePrimitive for std::time::Duration {
