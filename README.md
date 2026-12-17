@@ -192,11 +192,11 @@ Inside a marked field every issue keeps only its variable, code and severity, an
 - `gate`: The field switches its struct off; see "Collecting every issue".
 - `refine` (on the struct): A check across fields for `safe_parse`; see "Collecting every issue".
 - `secret`: The field's variables hold secrets: their values are shown nowhere; see "Secret variables".
-- `with`: Custom parser for a field. The type provides `parse_from_env_vars(vars: &EnvVars, var_name, default)` and `get_env_entries(prefix, default)`, see "A parser of your own".
+- `with`: Custom parser for a field; see "A parser of your own".
 
 ## A parser of your own
 
-A type named in `#[env(with = Type)]` parses its field itself: it provides two associated functions, `parse_from_env_vars(vars: &EnvVars, var_name: impl AsRef<str>, default: Option<&str>) -> Result<Field, EnvStructError>` and `get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Result<Vec<EnvEntry>, EnvStructError>`. The field keeps its own type, and both parses, `with_prefix` and `safe_parse`, call the parser.
+A type named in `#[env(with = Type)]` parses its field itself: it provides two associated functions, `parse_from_env_vars(vars: &EnvVars, var_name: impl AsRef<str>, default: Option<&str>) -> Result<Field, EnvStructError>` and `get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Result<Vec<EnvEntry>, EnvStructError>`. The field keeps its own type. The fail-fast parses and `safe_parse` call `parse_from_env_vars`; the usage table and `unknown_vars` take the field's variables from `get_env_entries`, so it lists every name the parser reads.
 
 ```rust
 use envstruct::prelude::*;
@@ -227,12 +227,10 @@ struct Config {
     timeout: Duration,
 }
 
-assert_eq!(
-    Config::from_vars::<&str, &str>([]).unwrap().timeout,
-    Duration::from_secs(30)
-);
-let (timeout, issues) = Config::safe_parse(&EnvVars::from([("TIMEOUT", "soon")]), "");
-assert!(timeout.is_none());
+let config = Config::from_vars([("TIMEOUT", "5")]).unwrap();
+assert_eq!(config.timeout, Duration::from_secs(5));
+let (config, issues) = Config::safe_parse(&EnvVars::from([("TIMEOUT", "soon")]), "");
+assert!(config.is_none());
 assert_eq!(issues.len(), 1);
 assert_eq!(issues[0].code(), "invalid");
 assert_eq!(issues[0].var(), "TIMEOUT");

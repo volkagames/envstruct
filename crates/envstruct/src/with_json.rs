@@ -145,10 +145,6 @@ impl<T: for<'a> serde::de::Deserialize<'a>> WithJson<T> {
     /// assert_eq!(entries.len(), 1);
     /// assert_eq!(entries[0].name, "APP_PORTS");
     /// assert_eq!(entries[0].default.as_deref(), Some("[]"));
-    /// assert_eq!(
-    ///     entries[0].typ,
-    ///     "envstruct::with_json::WithJson<alloc::vec::Vec<u16>>"
-    /// );
     /// ```
     pub fn get_env_entries(
         prefix: impl AsRef<str>,

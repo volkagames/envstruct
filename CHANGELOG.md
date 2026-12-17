@@ -58,7 +58,8 @@ still stop at the first failure and run no `refine` and no `gate`.
   first.
 - `unknown_vars` lists the variables under a namespace that no field reads.
 - `Severity` and `BasicCode` are `#[non_exhaustive]`, so new kinds of issue are no break.
-- `EnvJson` implements `Debug` and `Clone`, so a struct holding one derives them.
+- `EnvJson` implements `Debug`, `Clone`, `Default`, `PartialEq` and `Eq` when its value does, so a
+  struct holding one derives them; `Default` lets it stand in a section a `gate` switches off.
 
 `#[env(secret)]` marks a field whose variables hold secrets, in both parses. Their values are shown
 nowhere the library shows a value: not in errors, not in issues, not in the usage table. What the

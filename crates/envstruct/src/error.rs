@@ -101,16 +101,13 @@ pub enum EnvStructError {
 ///     pin: u32,
 /// }
 ///
-/// let err = match Config::from_vars([("PIN", "hunter2")]) {
-///     Err(err) => err,
-///     Ok(_) => panic!("`hunter2` does not parse as a number"),
+/// let Err(err) = Config::from_vars([("PIN", "hunter2")]) else {
+///     panic!("`hunter2` does not parse as a number");
 /// };
-/// match &err {
-///     // the value is hidden, its name shown
-///     EnvStructError::ParseEnvError { var_value, .. } => assert_eq!(var_value, SECRET_VALUE),
-///     // the enum is `#[non_exhaustive]`: a match needs a `_` arm
-///     _ => panic!(),
-/// }
+/// assert!(matches!(
+///     &err,
+///     EnvStructError::ParseEnvError { var_value, .. } if var_value == SECRET_VALUE
+/// ));
 /// assert!(!err.to_string().contains("hunter2"));
 /// ```
 pub const SECRET_VALUE: &str = "<secret>";

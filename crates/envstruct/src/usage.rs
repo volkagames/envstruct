@@ -26,8 +26,11 @@ const HEADERS: [&str; 3] = ["NAME", "TYPE", "DEFAULT"];
 /// assert_eq!(template, "APP_PORT=8080\nAPP_HOST=");
 /// ```
 pub struct EnvEntry {
+    /// The full name of the variable, or a map's `PREFIX_*` pattern.
     pub name: String,
+    /// The name of the field's type, for display only: its form is not stable.
     pub typ: String,
+    /// The declared default, as written.
     pub default: Option<String>,
 }
 
