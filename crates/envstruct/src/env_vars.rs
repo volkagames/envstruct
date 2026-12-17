@@ -56,6 +56,17 @@ impl EnvVars {
     }
 
     /// Returns `true` if the variables are read from the process environment.
+    ///
+    /// # Examples
+    ///
+    /// ```rust doctest
+    /// use envstruct::prelude::*;
+    ///
+    /// // `process()` reads the environment of the current process...
+    /// assert!(EnvVars::process().is_process());
+    /// // ...while a fixed set does not
+    /// assert!(!EnvVars::from([("A", "1")]).is_process());
+    /// ```
     pub fn is_process(&self) -> bool {
         matches!(self.0, Source::Process)
     }
@@ -66,6 +77,17 @@ impl EnvVars {
     ///
     /// Returns `VarError::NotPresent` if the variable is not set and
     /// `VarError::NotUnicode` if its value is not valid unicode.
+    ///
+    /// # Examples
+    ///
+    /// ```rust doctest
+    /// use envstruct::prelude::*;
+    ///
+    /// let vars = EnvVars::from([("A", "1")]);
+    /// assert_eq!(vars.var("A"), Ok("1".to_string()));
+    /// // a variable outside the set is not present, even if the process has it
+    /// assert_eq!(vars.var("B"), Err(std::env::VarError::NotPresent));
+    /// ```
     pub fn var(&self, name: impl AsRef<OsStr>) -> Result<String, VarError> {
         match &self.0 {
             Source::Process => std::env::var(name),

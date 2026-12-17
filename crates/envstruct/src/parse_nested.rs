@@ -2,6 +2,43 @@ use crate::*;
 use pastey::paste;
 
 /// Trait for parsing nested environment variables.
+///
+/// The derive reads every field of the struct; its attributes say which variable a field
+/// reads. A nested struct contributes its own part to the name: `db` under `"APP"` reads
+/// `APP_DSN` for its field `dsn`.
+///
+/// # Examples
+///
+/// ```rust doctest
+/// use envstruct::prelude::*;
+///
+/// #[derive(EnvStruct)]
+/// struct Config {
+///     // reads APP_LISTEN, not APP_PORT
+///     #[env(name = "listen")]
+///     port: u16,
+///     // its own fields are read straight under APP: dsn reads APP_DSN
+///     #[env(flatten)]
+///     db: Db,
+///     // reads no variable at all, and takes `Default::default()`
+///     #[env(skip)]
+///     cache: Vec<String>,
+/// }
+///
+/// #[derive(EnvStruct)]
+/// struct Db {
+///     dsn: String,
+/// }
+///
+/// let config = Config::with_prefix_from_vars(
+///     "APP",
+///     [("APP_LISTEN", "8080"), ("APP_DSN", "postgres://db")],
+/// )
+/// .unwrap();
+/// assert_eq!(config.port, 8080);
+/// assert_eq!(config.db.dsn, "postgres://db");
+/// assert!(config.cache.is_empty());
+/// ```
 pub trait EnvParseNested {
     /// Creates a new instance by parsing environment variables.
     ///
@@ -24,6 +61,23 @@ pub trait EnvParseNested {
     /// # Errors
     ///
     /// Returns an `EnvStructError` if parsing fails.
+    ///
+    /// # Examples
+    ///
+    /// ```rust doctest
+    /// use envstruct::prelude::*;
+    ///
+    /// #[derive(EnvStruct)]
+    /// struct Config {
+    ///     #[env(default = 8080)]
+    ///     port: u16,
+    /// }
+    ///
+    /// // this reads the process environment: `ENVSTRUCT_DOCTEST_UNSET_PORT` is
+    /// // set nowhere, so the field takes its declared default
+    /// let config = Config::with_prefix("ENVSTRUCT_DOCTEST_UNSET").unwrap();
+    /// assert_eq!(config.port, 8080);
+    /// ```
     fn with_prefix(prefix: impl AsRef<str>) -> Result<Self, EnvStructError>
     where
         Self: Sized,
@@ -41,6 +95,21 @@ pub trait EnvParseNested {
     /// # Errors
     ///
     /// Returns an `EnvStructError` if parsing fails.
+    ///
+    /// # Examples
+    ///
+    /// ```rust doctest
+    /// use envstruct::prelude::*;
+    ///
+    /// #[derive(EnvStruct)]
+    /// struct Config {
+    ///     host: String,
+    /// }
+    ///
+    /// // no prefix: the field `host` reads HOST
+    /// let config = Config::from_vars([("HOST", "db")]).unwrap();
+    /// assert_eq!(config.host, "db");
+    /// ```
     fn from_vars<K, V>(vars: impl IntoIterator<Item = (K, V)>) -> Result<Self, EnvStructError>
     where
         Self: Sized,
@@ -61,6 +130,21 @@ pub trait EnvParseNested {
     /// # Errors
     ///
     /// Returns an `EnvStructError` if parsing fails.
+    ///
+    /// # Examples
+    ///
+    /// ```rust doctest
+    /// use envstruct::prelude::*;
+    ///
+    /// #[derive(EnvStruct)]
+    /// struct Config {
+    ///     host: String,
+    /// }
+    ///
+    /// // under "APP" the field `host` reads APP_HOST
+    /// let config = Config::with_prefix_from_vars("APP", [("APP_HOST", "db")]).unwrap();
+    /// assert_eq!(config.host, "db");
+    /// ```
     fn with_prefix_from_vars<K, V>(
         prefix: impl AsRef<str>,
         vars: impl IntoIterator<Item = (K, V)>,
@@ -105,6 +189,23 @@ pub trait EnvParseNested {
     /// # Errors
     ///
     /// Returns an `EnvStructError` if parsing fails.
+    ///
+    /// # Examples
+    ///
+    /// ```rust doctest
+    /// use envstruct::prelude::*;
+    ///
+    /// #[derive(EnvStruct)]
+    /// struct Config {
+    ///     port: u16,
+    /// }
+    ///
+    /// // one fixed set read twice, under a different prefix each time
+    /// let vars = EnvVars::from([("A_PORT", "1"), ("B_PORT", "2")]);
+    /// let a = Config::parse_from_env_vars(&vars, "A", None).unwrap();
+    /// let b = Config::parse_from_env_vars(&vars, "B", None).unwrap();
+    /// assert_eq!((a.port, b.port), (1, 2));
+    /// ```
     fn parse_from_env_vars(
         vars: &EnvVars,
         var_name: impl AsRef<str>,
@@ -243,6 +344,17 @@ impl<T: EnvParseNested> EnvParseNested for Option<T> {
 /// # Returns
 ///
 /// A concatenated string of the two environment variable names.
+///
+/// # Examples
+///
+/// ```rust doctest
+/// use envstruct::prelude::*;
+///
+/// // both sides are uppercased and meet at a `_`
+/// assert_eq!(concat_env_name("APP", "port"), "APP_PORT");
+/// // an empty side leaves no `_` behind
+/// assert_eq!(concat_env_name("", "port"), "PORT");
+/// ```
 pub fn concat_env_name(lhs: impl AsRef<str>, rhs: impl AsRef<str>) -> String {
     let (lhs, rhs) = (lhs.as_ref().to_uppercase(), rhs.as_ref().to_uppercase());
     #[cfg(feature = "env_uppercase")]

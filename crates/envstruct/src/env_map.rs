@@ -2,6 +2,56 @@ use crate::*;
 use std::{collections::HashMap, str::FromStr};
 
 /// A wrapper around `HashMap` to provide environment variable parsing functionality.
+///
+/// # Examples
+///
+/// A field of this type gathers every variable under its name into a map, the last part of
+/// each name being the key:
+///
+/// ```rust doctest
+/// use envstruct::prelude::*;
+///
+/// #[derive(EnvStruct)]
+/// struct Config {
+///     ports: EnvMap<String, u16>,
+/// }
+///
+/// let config = Config::with_prefix_from_vars(
+///     "APP",
+///     [("APP_PORTS_HTTP", "80"), ("APP_PORTS_HTTPS", "443")],
+/// )
+/// .unwrap();
+/// assert_eq!(config.ports.len(), 2);
+/// // the key is the part of the name after `APP_PORTS_`
+/// assert_eq!(config.ports["HTTP"], 80);
+/// assert_eq!(config.ports["HTTPS"], 443);
+/// ```
+///
+/// A key given twice:
+///
+/// ```rust doctest
+/// use envstruct::prelude::*;
+///
+/// #[derive(EnvStruct, Debug)]
+/// struct Config {
+///     ports: EnvMap<u16, String>,
+/// }
+///
+/// // `1` and `01` both parse to the key `1`
+/// let err = Config::with_prefix_from_vars(
+///     "APP",
+///     [("APP_PORTS_1", "a"), ("APP_PORTS_01", "b")],
+/// )
+/// .unwrap_err();
+/// match err {
+///     EnvStructError::DuplicateKey { var_name, first } => {
+///         // the later name is reported with the earliest one that gave the key
+///         assert_eq!(var_name, "APP_PORTS_1");
+///         assert_eq!(first, "APP_PORTS_01");
+///     }
+///     _ => panic!("a duplicate key is reported as such"),
+/// }
+/// ```
 #[derive(Debug, Clone)]
 pub struct EnvMap<K, V>(pub HashMap<K, V>);
 

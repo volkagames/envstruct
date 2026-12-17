@@ -3,6 +3,26 @@
 use crate::*;
 
 /// Wrapper struct for deserializing JSON environment variables
+///
+/// # Examples
+///
+/// ```rust doctest
+/// use envstruct::prelude::*;
+///
+/// #[derive(serde::Deserialize)]
+/// struct Limits {
+///     rps: u32,
+/// }
+///
+/// #[derive(EnvStruct)]
+/// struct Config {
+///     limits: EnvJson<Limits>,
+/// }
+///
+/// let config = Config::from_vars([("LIMITS", r#"{"rps": 10}"#)]).unwrap();
+/// // the wrapper derefs to the deserialized value
+/// assert_eq!(config.limits.rps, 10);
+/// ```
 pub struct EnvJson<T: for<'a> serde::de::Deserialize<'a>>(T);
 
 /// Implementation of EnvParsePrimitive for EnvJson
