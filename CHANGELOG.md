@@ -116,6 +116,18 @@
   its value, its source is replaced and its message dropped. What the `refine` of an enclosing struct
   records, and the struct's own `Debug`, stay the application's. A map reads every name under its
   prefix, so mark a map whose prefix covers a secret too.
+- `#[env(var = "PORT")]` reads a variable by its whole name, without the prefix and in the case
+  written, for a variable a platform sets outside the application's prefix (Cloud Run's `PORT`,
+  `http_proxy`). On a nested struct or a map it is the prefix their variables are read under.
+- `#[env(default_value = expr)]` gives a default as a Rust expression of the field's type, for a
+  default no text can give. It is evaluated only when none of the field's variables is set; once
+  one is, a value that does not parse is an error, not a fall back to the default.
+- `#[env(parse_with = path)]` parses the field's one variable with a function
+  `fn(&str) -> Result<T, E>`, for a type of your own without writing a parser type for `with`.
+- `#[env(sep = "|")]` splits a list or a map on another text than `,` and `;`, for items that hold a
+  comma.
+- `default` takes a float or a negative number (`default = 1.5`, `default = -3`); a number with a type
+  suffix (`8080u16`) means its digits, where the suffix made it fail to parse before.
 
 ### Changed
 

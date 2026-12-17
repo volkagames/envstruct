@@ -152,6 +152,14 @@ impl EnvVars {
     }
 }
 
+/// Whether any of `entries` reads a variable of `vars` that is set, a map's `PREFIX_*` reading
+/// every name under its prefix. Called by the derive for a field with `#[env(default_value = …)]`,
+/// which takes its default only while none of its variables is set.
+#[doc(hidden)]
+pub fn any_var_set(vars: &EnvVars, entries: &[crate::EnvEntry]) -> bool {
+    entries.iter().any(|entry| vars.any_read_by(&entry.name))
+}
+
 /// Whether a variable's value counts as set: compose files and Helm charts leave a variable
 /// empty, or to whitespace, to mean unset, so such a value is not a value read.
 pub(crate) fn value_is_set(value: &OsStr) -> bool {

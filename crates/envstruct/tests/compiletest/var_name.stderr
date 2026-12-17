@@ -1,0 +1,5 @@
+error: `var` names the variable in full: drop `name`
+ --> tests/compiletest/var_name.rs:6:17
+  |
+6 |     #[env(var = "PORT", name = "listen")]
+  |                 ^^^^^^

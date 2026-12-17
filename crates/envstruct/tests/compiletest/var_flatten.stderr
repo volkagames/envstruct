@@ -1,0 +1,5 @@
+error: `var` names the variable in full: drop `flatten`
+  --> tests/compiletest/var_flatten.rs:11:17
+   |
+11 |     #[env(var = "DB", flatten)]
+   |                 ^^^^

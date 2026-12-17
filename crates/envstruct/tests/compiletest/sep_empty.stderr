@@ -1,0 +1,5 @@
+error: `sep` is empty: name the text between two items
+ --> tests/compiletest/sep_empty.rs:6:17
+  |
+6 |     #[env(sep = "")]
+  |                 ^^

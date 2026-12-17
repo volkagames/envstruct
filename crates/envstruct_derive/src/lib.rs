@@ -15,7 +15,7 @@
 mod default_attr;
 mod normalize_type_path;
 
-use darling::{ast, FromDeriveInput, FromField};
+use darling::{ast, util::SpannedValue, FromDeriveInput, FromField};
 use default_attr::*;
 use normalize_type_path::*;
 use proc_macro::TokenStream;
@@ -30,11 +30,73 @@ pub fn derive(input: TokenStream) -> TokenStream {
     let derive_input = syn::parse_macro_input!(input as syn::DeriveInput);
     match EnvStructInputReceiver::from_derive_input(&derive_input) {
         Ok(mut receiver) => {
+            let conflicts = check_fields(&receiver);
             let errors = expand_from_str(&mut receiver);
-            quote! { #errors #receiver }.into()
+            quote! { #conflicts #errors #receiver }.into()
         }
         Err(err) => err.write_errors().into(),
     }
+}
+
+/// The attribute pairs a field cannot hold together, each an error at the attribute. The field's
+/// tokens still expand, one of the pair winning, so the `compile_error` alone fails the build.
+fn check_fields(receiver: &EnvStructInputReceiver) -> proc_macro2::TokenStream {
+    let mut errors = proc_macro2::TokenStream::new();
+    let ast::Data::Struct(fields) = &receiver.data else {
+        return errors;
+    };
+    let mut refuse = |span: proc_macro2::Span, message: &str| {
+        let tokens = syn::Error::new(span, message).to_compile_error();
+        errors.extend(tokens);
+    };
+    for field in fields.iter() {
+        if let Some(var) = &field.var {
+            if field.name.is_some() {
+                refuse(var.span(), "`var` names the variable in full: drop `name`");
+            }
+            if field.flatten {
+                refuse(
+                    var.span(),
+                    "`var` names the variable in full: drop `flatten`",
+                );
+            }
+        }
+        if let (Some(DefaultValueAttr(expr)), Some(_)) = (&field.default_value, &field.default) {
+            refuse(
+                expr.span(),
+                "`default` and `default_value` both give the field's default: keep one",
+            );
+        }
+        if let Some(path) = &field.parse_with {
+            if field.with.is_some() {
+                refuse(
+                    path.span(),
+                    "`parse_with` and `with` both name the field's parser: keep one",
+                );
+            }
+            if field.from_str {
+                refuse(
+                    path.span(),
+                    "`parse_with` and `from_str` both name the field's parser: keep one",
+                );
+            }
+        }
+        if let Some(sep) = &field.sep {
+            if sep.is_empty() {
+                refuse(
+                    sep.span(),
+                    "`sep` is empty: name the text between two items",
+                );
+            }
+            if field.with.is_some() || field.from_str || field.parse_with.is_some() {
+                refuse(
+                    sep.span(),
+                    "`sep` splits the value for the field's own type: drop `with`, `from_str` or `parse_with`",
+                );
+            }
+        }
+    }
+    errors
 }
 
 /// Folds `#[env(from_str)]` into the field's `with` as `::envstruct::WithFromStr::<FieldType>`, so
@@ -104,6 +166,15 @@ struct EnvStructFieldReceiver {
     /// or the usage table.
     #[darling(default)]
     secret: bool,
+    /// The variable's whole name, read as written: no prefix, the case kept. On a nested struct or
+    /// a map, the prefix its variables are read under.
+    var: Option<SpannedValue<String>>,
+    /// A typed default, evaluated only while none of the field's variables is set.
+    default_value: Option<DefaultValueAttr>,
+    /// A function `fn(&str) -> Result<FieldType, E>` the field's one variable is parsed with.
+    parse_with: Option<syn::Path>,
+    /// The separator between a list's items or a map's entries.
+    sep: Option<SpannedValue<String>>,
 }
 
 impl EnvStructFieldReceiver {
@@ -150,8 +221,58 @@ impl EnvStructFieldReceiver {
             .unwrap_or_else(|| quote!(::core::option::Option::None))
     }
 
+    /// The default the usage table shows: the declared one, or the source text of a
+    /// `default_value` expression.
+    pub fn shown_default_expr(&self) -> proc_macro2::TokenStream {
+        match &self.default_value {
+            Some(DefaultValueAttr(expr)) => {
+                let text = quote!(#expr).to_string();
+                quote!(::core::option::Option::Some(#text))
+            }
+            None => self.default_expr(),
+        }
+    }
+
+    /// Whether the field is read from its one variable by the derive itself, through
+    /// `parse_with` or `sep`, rather than by its type or a `with` parser.
+    pub fn reads_one_var(&self) -> bool {
+        self.parse_with.is_some() || self.sep.is_some()
+    }
+
+    /// The field's entries for the usage table, a secret's default hidden.
+    pub fn entries_expr(&self) -> proc_macro2::TokenStream {
+        let var_default = self.shown_default_expr();
+        let var_name_expr = self.var_name_expr();
+        let entries = if self.reads_one_var() {
+            let ty = &self.ty;
+            quote_spanned! {ty.span() =>
+                ::std::vec![::envstruct::EnvEntry {
+                    name: ::std::borrow::ToOwned::to_owned(::core::convert::AsRef::<str>::as_ref(&#var_name_expr)),
+                    typ: ::std::borrow::ToOwned::to_owned(::std::any::type_name::<#ty>()),
+                    default: ::core::option::Option::<&str>::map(#var_default, ::std::borrow::ToOwned::to_owned),
+                }]
+            }
+        } else {
+            let field_type = self.type_expr();
+            quote_spanned! {self.ty.span() =>
+                #field_type::get_env_entries(#var_name_expr, #var_default)
+            }
+        };
+        if self.secret {
+            quote_spanned! {self.ty.span() =>
+                ::envstruct::secret_entries(#entries)
+            }
+        } else {
+            entries
+        }
+    }
+
     /// Generates a token stream for the environment variable name.
     pub fn var_name_expr(&self) -> proc_macro2::TokenStream {
+        if let Some(var) = &self.var {
+            let var = var.as_str();
+            return quote!(#var);
+        }
         let var_name = self.name.clone().unwrap_or_else(|| {
             self.ident
                 .as_ref()
@@ -194,22 +315,7 @@ impl ToTokens for EnvStructInputReceiver {
                 let inspect_exprs: Vec<_> = fields
                     .iter()
                     .filter(|field| !field.skip)
-                    .map(|field| {
-                        let field_type = field.type_expr();
-                        let var_default = field.default_expr();
-                        let var_name_expr = field.var_name_expr();
-                        if field.secret {
-                            quote_spanned! {field.ty.span() =>
-                                ::envstruct::secret_entries(
-                                    #field_type::get_env_entries(#var_name_expr, #var_default)
-                                )
-                            }
-                        } else {
-                            quote_spanned! {field.ty.span() =>
-                                #field_type::get_env_entries(#var_name_expr, #var_default)
-                            }
-                        }
-                    })
+                    .map(EnvStructFieldReceiver::entries_expr)
                     .collect();
 
                 let collect_fn = collect_fn(fields, refine.as_ref());
@@ -297,11 +403,41 @@ fn collect_fn(
                       sink: proc_macro2::TokenStream| {
         let var_default = field.default_expr();
         let var_name_expr = field.var_name_expr();
-        let parse = match &field.with {
-            Some(with) => quote_spanned! {with.span() =>
+        let ty = &field.ty;
+        let parse = match (&field.parse_with, &field.sep, &field.with) {
+            (Some(parse_with), _, _) => quote_spanned! {parse_with.span() =>
+                ::envstruct::collected(
+                    ::envstruct::read_var(
+                        #vars,
+                        ::core::convert::AsRef::<str>::as_ref(&#var_name_expr),
+                        #var_default,
+                        |__envstruct_text: &str| -> ::core::result::Result<#ty, ::envstruct::BoxError> {
+                            ::core::result::Result::map_err(#parse_with(__envstruct_text), ::core::convert::Into::into)
+                        },
+                    ),
+                    #sink,
+                )
+            },
+            (None, Some(sep), _) => {
+                let sep = sep.as_str();
+                quote_spanned! {ty.span() =>
+                    ::envstruct::collected(
+                        ::envstruct::read_var(
+                            #vars,
+                            ::core::convert::AsRef::<str>::as_ref(&#var_name_expr),
+                            #var_default,
+                            |__envstruct_text: &str| {
+                                <#ty as ::envstruct::EnvParseSeparated>::parse_separated(__envstruct_text, #sep)
+                            },
+                        ),
+                        #sink,
+                    )
+                }
+            }
+            (None, None, Some(with)) => quote_spanned! {with.span() =>
                 ::envstruct::collected(#with::parse_from_env_vars(#vars, #var_name_expr, #var_default), #sink)
             },
-            None => {
+            (None, None, None) => {
                 let field_type = field.type_expr();
                 quote_spanned! {field.ty.span() =>
                     #field_type::collect_from_env_vars(#vars, #var_name_expr, #var_default, #sink)
@@ -314,8 +450,27 @@ fn collect_fn(
         let local = local(index);
         let ty = &field.ty;
         let parse = parse_expr(field, quote!(vars), quote!(sink));
-        quote_spanned! {field.ty.span() =>
-            let #local: ::core::option::Option<#ty> = #parse.map(::core::convert::Into::into);
+        match &field.default_value {
+            // the default is evaluated only while none of the field's variables is set; once one
+            // is, the field parses as if it had no default
+            Some(DefaultValueAttr(expr)) => {
+                let entries = field.entries_expr();
+                quote_spanned! {field.ty.span() =>
+                    let #local: ::core::option::Option<#ty> = {
+                        let __envstruct_set = ::envstruct::any_var_set(vars, &#entries);
+                        if __envstruct_set {
+                            let __envstruct_read: ::core::option::Option<#ty> =
+                                #parse.map(::core::convert::Into::into);
+                            __envstruct_read
+                        } else {
+                            ::core::option::Option::Some(#expr)
+                        }
+                    };
+                }
+            }
+            None => quote_spanned! {field.ty.span() =>
+                let #local: ::core::option::Option<#ty> = #parse.map(::core::convert::Into::into);
+            },
         }
     };
 
@@ -389,7 +544,11 @@ fn collect_fn(
             .map(|(index, field)| {
                 let local = local(*index);
                 let ty = &field.ty;
-                let stand_in = if field.default.is_some() {
+                let stand_in = if let Some(DefaultValueAttr(expr)) = &field.default_value {
+                    quote_spanned! {field.ty.span() =>
+                        ::core::option::Option::Some(#expr)
+                    }
+                } else if field.default.is_some() {
                     let parse = parse_expr(
                         field,
                         quote!(&__envstruct_no_vars),
@@ -506,7 +665,8 @@ fn collect_fn(
 
 /// Generates `env_var`: the head of the path, up to the first `.`, names a non-skipped field by its
 /// identifier (a tuple field by its index); alone it gives the name the parse reads, and with a
-/// rest it asks the field's type. A field read `with` a parser of its own has no fields to ask.
+/// rest it asks the field's type. A field read `with` a parser of its own, `parse_with` a function
+/// or split on a `sep` has no fields to ask.
 fn env_var_fn(fields: &ast::Fields<EnvStructFieldReceiver>) -> proc_macro2::TokenStream {
     let arms = fields
         .iter()
@@ -522,7 +682,7 @@ fn env_var_fn(fields: &ast::Fields<EnvStructFieldReceiver>) -> proc_macro2::Toke
             let name = quote! {
                 ::core::convert::AsRef::<str>::as_ref(&#var_name_expr).to_owned()
             };
-            if field.with.is_some() {
+            if field.with.is_some() || field.reads_one_var() {
                 quote! {
                     (#key, ::core::option::Option::None) => ::core::option::Option::Some(#name),
                 }

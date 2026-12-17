@@ -1,0 +1,5 @@
+error: `parse_with` and `with` both name the field's parser: keep one
+  --> tests/compiletest/parse_with_with.rs:10:24
+   |
+10 |     #[env(parse_with = parse_level, with = WithFromStr::<u8>)]
+   |                        ^^^^^^^^^^^
