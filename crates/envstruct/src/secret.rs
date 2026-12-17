@@ -10,6 +10,9 @@ use std::fmt;
 /// there through [`expose`](Secret::expose) and [`into_inner`](Secret::into_inner): comparing or
 /// logging it is the application's call, not the library's.
 ///
+/// A field read by a parser of its own (`with`, `parse_with`) is hidden by the type as written: the
+/// derive sees the name `Secret`, so behind a type alias such a field needs `#[env(secret)]`.
+///
 /// A secret inside a collection is not hidden by `Secret`: a `Vec<Secret<String>>` shows the
 /// list's value when it does not parse, before its items are read. Hide the whole list: write
 /// `Secret<Vec<String>>`.

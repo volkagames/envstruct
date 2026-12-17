@@ -132,7 +132,8 @@
   suffix (`8080u16`) means its digits, where the suffix made it fail to parse before.
 - `Secret<T>` carries that marking in the type: its `Debug` and `Display` write `<secret>`, its issues
   hold `<secret>` as their value, and its usage entries hide the default, without an attribute to leave
-  out. `expose()` and `into_inner()` give the value; the type has no `PartialEq`. Write `Secret<Vec<T>>`,
+  out, also with a parser of the field's own (`with`, `parse_with`); behind a type alias such a field
+  needs `#[env(secret)]`. `expose()` and `into_inner()` give the value; the type has no `PartialEq`. Write `Secret<Vec<T>>`,
   not `Vec<Secret<T>>`: the list's own value shows where the list does not parse.
 - A variable two fields read is now reported once as a `shared` warning naming it; the parse itself
   succeeds, so `from_env` and `from_vars` drop it.

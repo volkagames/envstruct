@@ -267,6 +267,22 @@ impl EnvStructFieldReceiver {
         }
     }
 
+    /// Whether the field's variables are hidden: it is marked `#[env(secret)]`, or its type is
+    /// written `Secret<..>`. The type alone hides them only where the type's own parser reads the
+    /// variable; a `with`, `parse_with` or `sep` field is read by another parser, so the derive
+    /// hides it by the type's name.
+    pub fn is_secret(&self) -> bool {
+        let named_secret = match &self.ty {
+            syn::Type::Path(path) => path
+                .path
+                .segments
+                .last()
+                .is_some_and(|segment| segment.ident == "Secret"),
+            _ => false,
+        };
+        self.secret || named_secret
+    }
+
     /// Whether the field is read from its one variable by the derive itself, through
     /// `parse_with` or `sep`, rather than by its type or a `with` parser.
     pub fn reads_one_var(&self) -> bool {
@@ -292,7 +308,7 @@ impl EnvStructFieldReceiver {
                 #field_type::get_env_entries(#var_name_expr, #var_default)
             }
         };
-        if self.secret {
+        if self.is_secret() {
             quote_spanned! {self.ty.span() =>
                 ::envstruct::secret_entries(#entries)
             }
@@ -445,7 +461,7 @@ fn collect_fn(
     let secretly = |field: &EnvStructFieldReceiver,
                     sink: &proc_macro2::TokenStream,
                     body: proc_macro2::TokenStream| {
-        if field.secret {
+        if field.is_secret() {
             quote! {
                 {
                     #sink.enter_secret();

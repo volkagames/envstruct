@@ -172,3 +172,48 @@ fn a_secret_of_a_collection_hides_the_list_value() {
     assert_eq!(report.len(), 1);
     assert!(report[0].value().is_some_and(|v| v.contains("SECRET-")));
 }
+
+// catches: a `Secret` field read by a `with` or `parse_with` parser showing its value, its parser's
+// error or its default, because that parser and not `Secret`'s own reads the variable
+fn secret_port(text: &str) -> Result<Secret<u16>, std::num::ParseIntError> {
+    text.parse().map(Secret::new)
+}
+
+#[derive(EnvStruct, Debug)]
+struct OtherParsers {
+    #[env(with = WithFromStr::<u16>, default = "SECRET-DEFAULT")]
+    with: Secret<u16>,
+    #[env(parse_with = secret_port)]
+    parsed: Secret<u16>,
+    plain: u16,
+}
+
+#[test]
+fn a_secret_read_by_another_parser_stays_hidden() {
+    let vars = EnvVars::from([
+        ("APP_WITH", "SECRET-1"),
+        ("APP_PARSED", "SECRET-2"),
+        ("APP_PLAIN", "shown"),
+    ]);
+    let (value, report) = OtherParsers::parse("APP", &vars);
+    assert!(value.is_none());
+    let values: Vec<(&str, Option<&str>)> = report
+        .iter()
+        .map(|issue| (issue.var(), issue.value()))
+        .collect();
+    assert_eq!(
+        values,
+        [
+            ("APP_WITH", Some(SECRET_VALUE)),
+            ("APP_PARSED", Some(SECRET_VALUE)),
+            ("APP_PLAIN", Some("shown")),
+        ]
+    );
+    let text = format!("{report} {report:?} {report:#?}");
+    assert!(!text.contains("SECRET-"), "{text}");
+    // the parsers' errors are dropped for the secrets and kept for the plain field
+    let shown = report.to_string();
+    assert_eq!(shown.matches("invalid digit").count(), 1, "{shown}");
+    let usage = OtherParsers::usage("APP");
+    assert!(!usage.contains("SECRET-"), "{usage}");
+}
