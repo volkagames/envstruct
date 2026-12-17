@@ -434,6 +434,35 @@ impl Issue {
         }
     }
 
+    /// The text of the code and the message, before a switch.
+    fn write_text(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (&self.code, &self.message) {
+            (Code::Custom(_), Some(message)) => write!(f, "`{}`: {message}", self.var),
+            (_, Some(message)) => {
+                self.write_code(f)?;
+                write!(f, ": {message}")
+            }
+            (_, None) => self.write_code(f),
+        }
+    }
+
+    /// The note of the switch that softened the issue, if one did.
+    fn write_gate(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.gate {
+            Some(gate) => write!(f, " (ignored while `{gate}` turns its section off)"),
+            None => Ok(()),
+        }
+    }
+
+    /// The issue as a `with` parser returns it: its `Err` gives the field no value, so it is an
+    /// error whatever severity the parser gave it.
+    pub(crate) fn into_error(self) -> Self {
+        Self {
+            severity: Severity::Error,
+            ..self
+        }
+    }
+
     /// The text of the code, before a message and a switch.
     fn write_code(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let var = &self.var;
@@ -463,18 +492,8 @@ impl Issue {
 
 impl fmt::Display for Issue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match (&self.code, &self.message) {
-            (Code::Custom(_), Some(message)) => write!(f, "`{}`: {message}", self.var)?,
-            (_, Some(message)) => {
-                self.write_code(f)?;
-                write!(f, ": {message}")?;
-            }
-            (_, None) => self.write_code(f)?,
-        }
-        match &self.gate {
-            Some(gate) => write!(f, " (ignored while `{gate}` turns its section off)"),
-            None => Ok(()),
-        }
+        self.write_text(f)?;
+        self.write_gate(f)
     }
 }
 
@@ -501,10 +520,10 @@ impl std::error::Error for SecretCause {}
 /// The issues of one parse, in the order they were found, warnings included.
 ///
 /// It reads as a slice of [`Issue`] (`len`, `iter`, `report[0]`). Its text is one line per issue,
-/// `error: …` or `warning: …`, followed by `: ` and the issue's source when it has one; an empty
-/// report has no text. `{:?}` writes the same text, so `fn main() -> Result<(), Report>` prints
-/// readable lines; `{:#?}` lists the issues' fields. It is a `std::error::Error`, so `?` turns it
-/// into a `Box<dyn Error>` or an `anyhow::Error`.
+/// `error: …` or `warning: …`: the issue's text, then `: ` and its source when it has one, then the
+/// note of the switch that softened it; an empty report has no text. `{:?}` writes the same text,
+/// so `fn main() -> Result<(), Report>` prints readable lines; `{:#?}` lists the issues' fields. It
+/// is a `std::error::Error`, so `?` turns it into a `Box<dyn Error>` or an `anyhow::Error`.
 ///
 /// # Examples
 ///
@@ -644,10 +663,13 @@ impl fmt::Display for Report {
                 Severity::Error => "error",
                 Severity::Warning => "warning",
             };
-            write!(f, "{label}: {issue}")?;
+            // the source belongs to the text it explains, so a switch's note comes after it
+            write!(f, "{label}: ")?;
+            issue.write_text(f)?;
             if let Some(source) = &issue.source {
                 write!(f, ": {source}")?;
             }
+            issue.write_gate(f)?;
         }
         Ok(())
     }

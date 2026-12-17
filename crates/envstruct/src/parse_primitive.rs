@@ -166,14 +166,15 @@ pub trait EnvParsePrimitive {
     }
 }
 
-/// The value of `parsed`, or `None` with its issue recorded in `sink`. Called by the derive for a
-/// field read `with` a parser of its own.
+/// The value of `parsed`, or `None` with its issue recorded in `sink` as an error: the field has no
+/// value, so the parse fails, whatever severity the parser gave the issue. Called by the derive for
+/// a field read `with` a parser of its own.
 #[doc(hidden)]
 pub fn collected<T>(parsed: Result<T, Issue>, sink: &mut IssueSink) -> Option<T> {
     match parsed {
         Ok(value) => Some(value),
         Err(issue) => {
-            sink.push(issue);
+            sink.push(issue.into_error());
             None
         }
     }

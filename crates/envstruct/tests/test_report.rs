@@ -462,3 +462,123 @@ fn unknown_vars_and_usage_take_the_prefix_first() {
         )
     );
 }
+
+/// A `with` parser that refuses its value with a warning.
+struct Lenient;
+
+impl Lenient {
+    fn parse_from_env_vars(
+        _vars: &EnvVars,
+        var_name: impl AsRef<str>,
+        _default: Option<&str>,
+    ) -> Result<u16, Issue> {
+        Err(Issue::warning(
+            var_name.as_ref(),
+            Code::Custom("odd".into()),
+        ))
+    }
+
+    fn get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Vec<EnvEntry> {
+        u16::get_env_entries(prefix, default)
+    }
+}
+
+#[allow(dead_code)] // read only through its report
+#[derive(EnvStruct, Debug)]
+struct WithLenient {
+    #[env(with = Lenient)]
+    port: u16,
+}
+
+#[test]
+fn a_with_parser_that_refuses_with_a_warning_fails_the_parse() {
+    // catches: a parser's `Err` recorded with the severity it came with, which left the field with
+    // no value beside a report with no error, so `from_vars` failed on a warning alone
+    let vars = EnvVars::from([("PORT", "1")]);
+    let (value, report) = WithLenient::parse("", &vars);
+    assert!(value.is_none());
+    assert!(report.has_errors());
+    assert_eq!(report[0].code(), &Code::Custom("odd".into()));
+    assert_eq!(report[0].severity(), Severity::Error);
+
+    // the accepted case beside it: a parser that returns a value gives it
+    let config =
+        Listen::from_vars("", [("PORT", "8080"), ("ADMIN_PORT", "9000")]).expect("both are ports");
+    assert_eq!(config.port, 8080);
+}
+
+/// A section whose `refine` rejects a value with a message.
+fn reject_port(mail: &Checked, ctx: &mut RefineCtx<'_>) {
+    if mail.port == 25 {
+        let var = ctx.var("port").expect("Checked has port");
+        ctx.push(
+            Issue::error(var, Code::Rejected)
+                .with_value("25")
+                .with_message("blocked"),
+        );
+    }
+}
+
+#[allow(dead_code)] // read only through its report
+#[derive(EnvStruct, Debug)]
+#[env(refine = reject_port)]
+struct Checked {
+    #[env(gate)]
+    enabled: bool,
+    port: u16,
+}
+
+#[allow(dead_code)] // read only through its report
+#[derive(EnvStruct, Debug)]
+struct WithChecked {
+    mail: Checked,
+}
+
+#[test]
+fn a_softened_issue_reads_text_then_message_then_the_switch() {
+    // catches: the switch's note written before the message, or the message dropped on softening
+    let vars = EnvVars::from([("APP_MAIL_ENABLED", "false"), ("APP_MAIL_PORT", "25")]);
+    let (config, report) = WithChecked::parse("APP", &vars);
+    assert!(config.is_some());
+    assert_eq!(
+        report[0].to_string(),
+        "`APP_MAIL_PORT`: value `25` is rejected: blocked \
+         (ignored while `APP_MAIL_ENABLED` turns its section off)"
+    );
+
+    // the section on: the same issue is an error, with no note
+    let vars = EnvVars::from([("APP_MAIL_ENABLED", "true"), ("APP_MAIL_PORT", "25")]);
+    let (config, report) = WithChecked::parse("APP", &vars);
+    assert!(config.is_none());
+    assert_eq!(
+        report[0].to_string(),
+        "`APP_MAIL_PORT`: value `25` is rejected: blocked"
+    );
+}
+
+#[test]
+fn a_report_line_puts_the_source_before_the_switch() {
+    // catches: the source written after the switch's note, where it reads as the note's cause
+    let vars = EnvVars::from([("APP_MAIL_ENABLED", "false"), ("APP_MAIL_PORT", "smtp")]);
+    let (_, report) = WithMail::parse("APP", &vars);
+    assert_eq!(
+        report.to_string(),
+        "warning: `APP_MAIL_PORT`: value `smtp` does not parse: invalid digit found in string \
+         (ignored while `APP_MAIL_ENABLED` turns its section off)"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn read_var_reports_a_value_that_is_not_unicode() {
+    // catches: read_var taking a value that is not unicode for unset, so the default stood in
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let vars = EnvVars::from([(OsString::from("N"), OsString::from_vec(vec![0x31, 0xff]))]);
+    let parse = |val: &str| -> Result<u16, BoxError> { Ok(val.parse()?) };
+    let issue = read_var(&vars, "N", Some("1"), parse).expect_err("0xff is not unicode");
+    assert_eq!(issue.code(), &Code::NotUnicode);
+
+    // the accepted case beside it: a unicode value parses
+    let vars = EnvVars::from([("N", "7")]);
+    assert_eq!(read_var(&vars, "N", Some("1"), parse).ok(), Some(7));
+}

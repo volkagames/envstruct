@@ -96,9 +96,7 @@ pub trait EnvStruct: EnvParseNested {
     }
 
     /// The full result: the value when no issue is an error, and every issue, warnings included.
-    ///
-    /// The fields' variables are listed first, so that an error a `refine` records about a
-    /// variable a field still on reads is not softened.
+    /// The value is `None` exactly when the report has an error.
     ///
     /// # Examples
     ///

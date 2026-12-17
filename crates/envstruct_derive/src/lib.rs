@@ -22,7 +22,9 @@ use proc_macro::TokenStream;
 use quote::*;
 use syn::spanned::Spanned;
 
-/// Derives the `EnvStruct` trait for a struct or enum.
+/// Derives reading from environment variables. A struct gets the `EnvStruct` trait (`from_env`,
+/// `from_vars`, `parse`), each field read from its own variables; an enum is read from one
+/// variable through its `FromStr`, as the field of a struct.
 #[proc_macro_derive(EnvStruct, attributes(env))]
 pub fn derive(input: TokenStream) -> TokenStream {
     let derive_input = syn::parse_macro_input!(input as syn::DeriveInput);
