@@ -7,10 +7,14 @@ edition = { workspace = true }
 keywords = { workspace = true }
 license = { workspace = true }
 name = "envstruct"
-readme = { workspace = true }
+readme = "README.md"
 repository = { workspace = true }
 resolver = "2"
+rust-version = { workspace = true }
 version = { workspace = true }
+
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 bytesize = ["dep:bytesize"]

@@ -9,6 +9,7 @@ license = { workspace = true }
 name = "envstruct_derive"
 repository = { workspace = true }
 resolver = "2"
+rust-version = { workspace = true }
 version = { workspace = true }
 
 [lib]
