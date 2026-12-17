@@ -702,7 +702,7 @@ macro_rules! implement_non_zero {
         impl EnvParsePrimitive for $x {
             fn parse(val: &str) -> Result<Self, BoxError> {
                 // std's `ParseIntError` says what is wrong, and the error shows the value
-                let value: $x = val.parse()?;
+                let value: $x = val.trim().parse()?;
                 Ok(value)
             }
         }
