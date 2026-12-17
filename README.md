@@ -1,6 +1,6 @@
 # EnvStruct
 
-EnvStruct simplifies the process of handling environment variables in Rust applications. It provides tools to parse common types from environment variables and map them into nested structures effortlessly. With derive macros, the crate ensures clean and readable code. EnvStruct offers built-in support for various types, making it easy to get started quickly.
+EnvStruct reads environment variables into Rust structs, nested ones included, through a derive that names each variable after its field and parses it into the field's type. A parse reports every wrong variable at once rather than stopping at the first, the derive writes a usage table for the operator who deploys the service, and the values of variables marked secret are kept out of every issue and table.
 
 ## Installation
 
@@ -11,7 +11,7 @@ Add the following to your Cargo.toml:
 envstruct = "3.0"
 ```
 
-EnvStruct needs Rust 1.88 or newer.
+The minimum Rust version and the release policy are under [Versions](#versions).
 
 ```rust
 use envstruct::prelude::*;
@@ -63,32 +63,7 @@ There is one parse, reached three ways:
 
 `use envstruct::EnvStruct;` alone is enough too: it imports the derive and the trait that carries these methods.
 
-The usage table that `Config::usage("MY_APP")` returns is meant for the operator who deploys the service: paste it into the service's README, or print it from a `--help` flag. Put it in a code block: it is plain text, not a Markdown table. Its REQUIRED column is `yes` for the variables the service will not start without while their section is on (a section a `gate` turns off reads none of them), and its DESCRIPTION column shows each field's own summary, taken from the field's `///` comment.
-
-## Testing
-
-Setting process variables with `std::env::set_var` is `unsafe` since Rust 2024 and races between tests. Parse a fixed set of variables instead; nothing outside the set is read:
-
-```rust
-use envstruct::prelude::*;
-
-#[derive(EnvStruct, Debug)]
-pub struct Db {
-    pub dsn: String,
-    pub secret: String,
-}
-
-fn main() -> Result<(), envstruct::Report> {
-    let db = Db::from_vars("MY_APP_DB", [
-        ("MY_APP_DB_DSN", "postgres://localhost"),
-        ("MY_APP_DB_SECRET", "secret"),
-    ])?;
-    assert_eq!(db.dsn, "postgres://localhost");
-    Ok(())
-}
-```
-
-`Db::from_vars("", ...)` reads the names without a prefix. To reuse one set across calls, build an `EnvVars` and call `Db::parse("MY_APP_DB", &vars)`. The `Debug` of a fixed set shows the names of its variables, never their values.
+The usage table that `Config::usage("MY_APP")` returns is meant for the operator who deploys the service: paste it into the service's README, or print it from a `--help` flag (see [Recipes](#recipes)). Put it in a code block: it is plain text, not a Markdown table. Its REQUIRED column is `yes` for the variables the service will not start without while their section is on (a section a `gate` turns off reads none of them), and its DESCRIPTION column shows each field's own summary, taken from the field's `///` comment.
 
 ## Prefixes and variable names
 
@@ -150,6 +125,101 @@ assert_eq!(Renamed::from_vars("APP", [("APP_HOST", "d")]).unwrap().server, "d");
 // the names are not looked up loosely: `APP_PORT` is not read under `APP_`
 assert!(Plain::from_vars("APP_", [("APP_PORT", "1")]).is_err());
 ```
+
+## Defaults, optional and required values
+
+A field with no default is required: an unset variable is a `missing` error. `#[env(default = ...)]` gives the text the field parses when its variable is unset, and `#[env(default_value = ...)]` a Rust expression (see [Macro Attributes](#macro-attributes)). An `Option` is `None` when its variable is unset. A list (`Vec` and the other collections) is no exception: without a default it is required, and a list that may be empty needs `default = ""`.
+
+A variable set to an empty value, or to whitespace only, counts as unset; compose files and charts set such values to leave a setting out. A field then takes its default, an `Option` is `None`, a required field is `missing`, and a map skips the entry.
+
+| Field | `VAR=` gives |
+|---|---|
+| a field with a default | the default |
+| an `Option` | `None` |
+| a required field | `missing` |
+| a map entry | skipped |
+| every variable of a nested `Option<Struct>` | `None` |
+| a variable `unknown_vars` would list | not listed |
+
+A declared `default = ""` is the program's own value and still applies: a field with it takes that empty default, as with any unset variable.
+
+A `String` is read trimmed of surrounding whitespace, and so is each item of a list, an empty item left out: a secret mounted from a file often ends in a newline, which would otherwise end up in the password.
+
+A nested `Option<Struct>` is `None` while none of its variables is set; once one is, its required fields are required, and their `missing` issues say which variable made the section present: `` `APP_DB_HOST` is not set or is empty: required because `APP_DB_PORT` is set ``.
+
+```rust
+use envstruct::prelude::*;
+
+#[derive(EnvStruct, Debug)]
+struct Db {
+    host: String,
+    #[env(default = 5432)]
+    port: u16,
+}
+
+#[derive(EnvStruct, Debug)]
+struct Config {
+    name: String,
+    nick: Option<String>,
+    tags: Vec<String>,
+    #[env(default = "")]
+    extra: Vec<String>,
+    db: Option<Db>,
+}
+
+// a field without a default is required, a list included
+let report = Config::from_vars("APP", [("APP_NAME", "x")]).unwrap_err();
+assert_eq!((report[0].var(), report[0].code()), ("APP_TAGS", &Code::Missing));
+assert_eq!(report.len(), 1);
+
+let config = Config::from_vars("APP", [
+    ("APP_NAME", " admin\n"),
+    ("APP_NICK", " "),
+    ("APP_TAGS", " a, ,b "),
+])
+.unwrap();
+assert_eq!(config.name, "admin"); // trimmed
+assert_eq!(config.nick, None); // blank: unset
+assert_eq!(config.tags, ["a", "b"]); // each item trimmed, the empty one left out
+assert!(config.extra.is_empty()); // `default = ""`: an empty list
+assert!(config.db.is_none()); // none of its variables is set
+
+let report = Config::from_vars("APP", [
+    ("APP_NAME", "x"),
+    ("APP_TAGS", "a"),
+    ("APP_DB_PORT", "1"),
+])
+.unwrap_err();
+assert_eq!(
+    report.to_string(),
+    "error: `APP_DB_HOST` is not set or is empty: required because `APP_DB_PORT` is set"
+);
+```
+
+## Testing
+
+Setting process variables with `std::env::set_var` is `unsafe` since Rust 2024 and races between tests. Parse a fixed set of variables instead; nothing outside the set is read:
+
+```rust
+use envstruct::prelude::*;
+
+#[derive(EnvStruct, Debug)]
+pub struct Db {
+    pub dsn: String,
+    pub secret: String,
+}
+
+fn main() -> Result<(), envstruct::Report> {
+    let db = Db::from_vars("MY_APP_DB", [
+        ("MY_APP_DB_DSN", "postgres://localhost"),
+        ("MY_APP_DB_SECRET", "secret"),
+    ])?;
+    assert_eq!(db.dsn, "postgres://localhost");
+    Ok(())
+}
+```
+
+`Db::from_vars("", ...)` reads the names without a prefix. To reuse one set across calls, build an `EnvVars` and call `Db::parse("MY_APP_DB", &vars)`. The `Debug` of a fixed set shows the names of its variables, never their values.
 
 ## Issues and the report
 
@@ -233,38 +303,21 @@ An issue names its variable (`var()`), a `code()`, a `severity()`, the `value()`
 
 An application records issues of its own from a `refine` with `RefineCtx::push`: `Issue::error(var, code)`, `Issue::warning(var, code)` or `Issue::ignored(var, without)`, with a `Code` of the library's or `Code::Custom("deprecated".into())`, and `with_value`, `with_message` and `with_source` to fill it. A message follows the code's text; with a `Custom` code it replaces the word.
 
-A nested `Option<Struct>` is `None` while none of its variables is set; once one is, its required fields are required, and their `missing` issues say which variable made the section present: `` `APP_DB_HOST` is not set or is empty: required because `APP_DB_PORT` is set ``.
+`Config::unknown_vars("MY_APP", &vars, "MY_APP_")` lists, as `unknown` warnings, the variables under a namespace that no field reads, such as a typo. The namespace matches the start of a name, so it is given with its `_`: without it, `MY_APPLE_X` would be listed too.
 
-- `#[env(gate)]` marks a switch (`bool`, or `Option<bool>` where unset is on). While it is off nothing reads the section, so what is recorded while the section is parsed is switched off:
+### Switches and checks
 
-  | Recorded while the section is parsed | While a switch is off |
-  |---|---|
-  | an unset variable | not reported |
-  | a default that does not parse | stays an error: a fault of the program |
-  | any other error, its own `refine`'s and the gates' included | a warning, whose `gate()` names the switch |
+`#[env(gate)]` marks a switch (`bool`, or `Option<bool>` where unset is on). While it is off nothing reads the section, so what is recorded while the section is parsed is switched off:
 
-  The struct is still built: a field that failed takes its declared default, else `Default::default()`, so a field of a gated struct without a default implements `Default`. A declared default that cannot build the field is an error. A derived struct reads no default of its own, so a `default` on a field that holds one fails its stand-in: leave it off such a field. The checks of a struct a default builds report nothing: they would judge defaults.
-- `#[env(refine = path)]` runs `fn(&Self, &mut RefineCtx<'_>)` once every field of the struct parsed, on every parse: checks across fields, which report through the context. A value that parsed but that the check refuses is `Code::Rejected`. With a field of its own that failed the check does not run, in a section switched off too. It still runs while a section below is off, which may then hold stand-ins: a check that reads such a section looks at its switch first, or it judges stand-ins and reports a false error.
-
-  An error the check records about a variable that only sections switched off read becomes a warning; one about a variable a field still on reads stays an error. The same holds for the prefix `ctx.var` gives for a map or a nested struct: the error becomes a warning when every name under the prefix is switched off. The switch of a section off counts as off for an error about the section's prefix, so a check that rejects the section as a whole (`ctx.var("mail")`) reports a warning while the section is off; an error about the switch's own variable (`ctx.var("mail.enabled")`) stays an error, and so does one about the prefix of a section whose switch is flattened, since that prefix is the switch's variable.
-
-  `ctx.var` takes a field, a dotted path for a field of a nested struct (`"ftps.port"`), and gives the variable it reads (for a nested struct or a map, the prefix it reads under), or `None` for a name the struct does not have: a mistake in the code, which `expect` turns into a panic the check's first run shows.
-- `Config::unknown_vars("MY_APP", &vars, "MY_APP_")` lists, as `unknown` warnings, the variables under a namespace that no field reads, such as a typo. The namespace matches the start of a name, so it is given with its `_`: without it, `MY_APPLE_X` would be listed too.
-
-## Empty values
-
-A variable set to an empty value, or to whitespace only, counts as unset; compose files and charts set such values to leave a setting out. A field then takes its default, an `Option` is `None`, a required field is `missing`, and a map skips the entry.
-
-| Field | `VAR=` gives |
+| Recorded while the section is parsed | While a switch is off |
 |---|---|
-| a field with a default | the default |
-| an `Option` | `None` |
-| a required field | `missing` |
-| a map entry | skipped |
-| every variable of a nested `Option<Struct>` | `None` |
-| a variable `unknown_vars` would list | not listed |
+| an unset variable | not reported |
+| a default that does not parse | stays an error: a fault of the program |
+| any other error, its own `refine`'s and the gates' included | a warning, whose `gate()` names the switch |
 
-A declared `default = ""` is the program's own value and still applies: a field with it takes that empty default, as with any unset variable.
+`#[env(refine = path)]` on a struct runs a check `fn(&Self, &mut RefineCtx<'_>)` once the struct's fields have parsed, on every parse, and the check records its issues through `RefineCtx::push`. `ctx.var("field")` gives the variable a field reads, for the issue to name, as in the example above.
+
+The rules for the stand-ins a section switched off holds, and for when an error a check records about such a section becomes a warning, are in the documentation of the `EnvStruct` derive.
 
 ## Secret variables
 
@@ -282,17 +335,7 @@ Inside a marked field every issue keeps only its variable, code, severity and sw
 
 `Secret<T>` carries the marking in the type: its `Debug` and `Display` write `<secret>`, its issues hold `<secret>` as their value, and its usage entries hide the default, all like a `#[env(secret)]` field's, with no attribute to leave out. A field read by its own parser (`with`, `parse_with`) is hidden by the type as written: the derive sees the name `Secret`, so a type alias of it needs `#[env(secret)]` on such a field. The value is there through `expose()` and `into_inner()`: comparing it or logging it is the application's call, and `Secret` has no `PartialEq` to make it by accident. A secret inside a collection is not hidden by the item: a `Vec<Secret<String>>` shows the list's own value when the list does not parse. Write `Secret<Vec<String>>`, which hides the list whole.
 
-## Features
-
-- Nested Structures: Parse environment variables into nested Rust structures.
-- Custom Parsing: Create custom parsers for special types.
-- Prefix Support: Handle environment variables with a common prefix.
-- Default Values: Set default values for environment variables.
-- Every Issue at Once: A parse reports every variable that is wrong, each with its variable, code and value.
-- Testing: Well-tested library with many test cases.
-- Derive Macros: Clean and readable code with derive macros.
-
-## Complex Types
+## Supported types
 
 - Dates and Times: Parse `chrono::DateTime` and `chrono::NaiveDateTime` types.
 - jiff (the `jiff` feature, off by default): Parse `jiff::Timestamp`, `jiff::ZonedDateTime`, `jiff::civil::{DateTime, Date, Time}`, `jiff::Span` and `jiff::SignedDuration`. chrono and humantime are no longer maintained; jiff is.
@@ -307,6 +350,28 @@ Inside a marked field every issue keeps only its variable, code, severity and sw
 - Collections: Maps (`HashMap`, `BTreeMap`, `"key=value;key2=value2"`) split their entries on `;`; a key given twice is an error. Lists (`Vec`, `VecDeque`) and sets (`HashSet`, `BTreeSet`) split their items on `,`; a set keeps a repeated item once.
 - EnvMap: Parse variables with a common prefix into a `HashMap`. Two variables that give the same key, such as `APP_PORTS_1` and `APP_PORTS_01` for a number key, are an error (`duplicate_key`): one of the values would be lost.
 
+An `EnvMap`'s key is the rest of the variable's name after the prefix and its `_`, in the case the name has, with any further leading `_` dropped: `APP_LABELS_Team` gives the key `Team` and `APP_LABELS__X` the key `X`. A lookup uses that case. The key parses through its `FromStr`, and a value is a type read from one variable, such as a number or a `String`: there is no map of nested structs.
+
+```rust
+use envstruct::prelude::*;
+
+#[derive(EnvStruct, Debug)]
+struct Config {
+    labels: EnvMap<String, String>,
+}
+
+let config = Config::from_vars("APP", [
+    ("APP_LABELS_REGION_NAME", "eu"),
+    ("APP_LABELS_Team", "core"),
+    ("APP_LABELS__X", "1"),
+])
+.unwrap();
+let mut keys: Vec<&str> = config.labels.keys().map(String::as_str).collect();
+keys.sort();
+assert_eq!(keys, ["REGION_NAME", "Team", "X"]);
+assert_eq!(config.labels.get("team"), None); // the case of the name
+```
+
 ## Macro Attributes
 
 - `name`: Name of the environment variable for a field. Without it a field reads its own name, a raw identifier (`r#type`) without its `r#`; see "Prefixes and variable names".
@@ -317,8 +382,8 @@ Inside a marked field every issue keeps only its variable, code, severity and sw
 - `sep`: The text between a list's items (`Vec`, `VecDeque`, `HashSet`, `BTreeSet`) or a map's entries (`HashMap`, `BTreeMap`; `=` still parts a key from its value), for values whose items hold a `,`: `sep = "|"`. On a map it cannot be `=`, which parts every entry. Not with `with`, `from_str` or `parse_with`.
 - `flatten`: Ignore the field name when collecting the full name of an environment variable.
 - `skip`: The field reads no variable and takes `Default::default()`.
-- `gate`: The field switches its struct off; see "Issues and the report".
-- `refine` (on the struct): A check across fields, run on every parse; see "Issues and the report".
+- `gate`: The field switches its struct off; see "Switches and checks".
+- `refine` (on the struct): A check across fields, run on every parse; see "Switches and checks".
 - `secret`: The field's variables hold secrets: their values are shown nowhere; see "Secret variables".
 - `with`: Custom parser for a field; see "A parser of your own".
 - `from_str`: Reads the field through its `std::str::FromStr`, for a type the crate does not parse itself (`SocketAddr`, a type of another crate). Not for an `Option`; write a parser of your own for that.
@@ -376,6 +441,101 @@ assert_eq!(
 );
 ```
 
+## Recipes
+
+### A `.env` file over the process environment
+
+An `EnvVars` built from entries keeps the last value given for a name. Chain the file's entries first and the process environment after them, so a variable set in the process wins over the file:
+
+```rust
+use envstruct::prelude::*;
+use std::ffi::OsString;
+
+#[derive(EnvStruct, Debug)]
+struct Config {
+    host: String,
+    #[env(default = 8080)]
+    port: u16,
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // stands in for `dotenvy::from_path_iter(".env")?`: dotenvy is no dependency of this crate
+    let file: Vec<(String, String)> = vec![
+        ("MY_DOTENV_APP_HOST".into(), "db.local".into()),
+        ("MY_DOTENV_APP_PORT".into(), "9000".into()),
+    ];
+    // `vars_os`, not `vars`: `vars` panics on any variable of the process that is not unicode
+    let vars: EnvVars = file
+        .into_iter()
+        .map(|(name, value)| (OsString::from(name), OsString::from(value)))
+        .chain(std::env::vars_os())
+        .collect();
+
+    let (config, report) = Config::parse("MY_DOTENV_APP", &vars);
+    let config = config.ok_or(report)?;
+    assert_eq!((config.host.as_str(), config.port), ("db.local", 9000));
+
+    // of two entries for one name, the later one is kept
+    let vars: EnvVars = [("HOST", "from-file"), ("HOST", "from-process")].into_iter().collect();
+    assert_eq!(vars.var("HOST").as_deref(), Ok("from-process"));
+    Ok(())
+}
+```
+
+### Checking every default in a test
+
+A `default = "..."` that does not parse shows only when its variable is unset, which in production may be months later. One test that parses an empty set reads every default and fails CI on a typo instead:
+
+```rust
+use envstruct::prelude::*;
+
+#[derive(EnvStruct, Debug)]
+struct Config {
+    #[env(default = "1h")]
+    ttl: std::time::Duration,
+    #[env(default = 8080)]
+    port: u16,
+    host: String, // required: `missing` in an empty set, which the test does not mind
+}
+
+fn every_default_parses() {
+    let vars: EnvVars = std::iter::empty::<(String, String)>().collect();
+    let (_, report) = Config::parse("APP", &vars);
+    let bad: Vec<&Issue> = report
+        .iter()
+        .filter(|issue| issue.code() == &Code::InvalidDefault)
+        .collect();
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+every_default_parses();
+```
+
+In the application's tests the function carries `#[test]`. A nested `Option<Struct>` is `None` in an empty set, so the defaults inside it are not read: give such a struct a test of its own, which parses it alone.
+
+### Printing the usage table from `--help`
+
+```rust
+use envstruct::prelude::*;
+
+#[derive(EnvStruct, Debug)]
+struct Config {
+    /// The port the server listens on.
+    #[env(default = 8080)]
+    port: u16,
+}
+
+fn main() -> Result<(), envstruct::Report> {
+    if std::env::args().skip(1).any(|arg| arg == "--help") {
+        println!("{}", Config::usage("MY_APP"));
+        return Ok(());
+    }
+    let config = Config::from_env("MY_APP")?;
+    println!("listening on {}", config.port);
+    Ok(())
+}
+```
+
 ## Examples
 
 Every public type and trait carries a runnable example in the API documentation; the programs in `crates/envstruct/example` show whole use cases, one file each.
@@ -387,6 +547,19 @@ Every public type and trait carries a runnable example in the API documentation;
 | `issues` | Every issue of one parse: `parse`, a `refine`, a `gate` and `unknown_vars` | `APP_PORT=http APP_MAIL_ENABLED=true APP_MAIL_HOST=localhost APP_PROT=1 cargo run -p envstruct --example issues` |
 | `custom_types` | The types an application brings: `EnvParsePrimitive`, an enum parsed through `FromStr`, JSON read as `EnvJson` and with `WithJson`, `EnvMap` | `APP_LOAD=75% APP_MODE=remote APP_LIMITS='{"rps":5}' APP_BURST='{"rps":9}' APP_PORTS_HTTP=80 cargo run -p envstruct --example custom_types` |
 | `secrets` | `#[env(secret)]`: the values shown nowhere, the usage table and the issues of a `Report` included | `APP_DB_DSN=postgres://db APP_DB_PIN=hunter2 cargo run -p envstruct --example secrets` |
+
+## Platform notes
+
+On Windows the process environment is case-insensitive: `from_env` finds `APP_PORT` whatever case it was set in. A fixed set (`from_vars`, `EnvVars::from`) and an `EnvMap`'s scan of its prefix compare names case-sensitively, on every platform. A test on a fixed set may therefore pass or fail where the same names in the process environment of a Windows host would do otherwise.
+
+## Versions
+
+| Topic | Policy |
+|---|---|
+| Rust | 1.88 or newer. Raising the minimum is a minor release, never a patch, and the CHANGELOG says so. |
+| Semver | The crate follows semantic versioning. |
+| Text | The usage table's text and an issue's text are written for people and may change in any release: a program matches on the `Code` and reads the getters (`var()`, `value()`, `severity()`), not the text. |
+| `#[non_exhaustive]` | `Code`, `Severity` and `EnvEntry` gain variants or fields in minor releases: a `match` on `Code` or `Severity` needs a `_` arm, and an `EnvEntry` is built with `EnvEntry::new`. |
 
 ## License
 
