@@ -23,6 +23,7 @@ use crate::*;
 /// // the wrapper derefs to the deserialized value
 /// assert_eq!(config.limits.rps, 10);
 /// ```
+#[derive(Debug, Clone)]
 pub struct EnvJson<T: for<'a> serde::de::Deserialize<'a>>(T);
 
 /// Implementation of EnvParsePrimitive for EnvJson

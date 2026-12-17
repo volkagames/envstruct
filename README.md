@@ -192,7 +192,51 @@ Inside a marked field every issue keeps only its variable, code and severity, an
 - `gate`: The field switches its struct off; see "Collecting every issue".
 - `refine` (on the struct): A check across fields for `safe_parse`; see "Collecting every issue".
 - `secret`: The field's variables hold secrets: their values are shown nowhere; see "Secret variables".
-- `with`: Custom parser for a field. The type provides `parse_from_env_vars(vars: &EnvVars, var_name, default)` and `get_env_entries(prefix, default)`, see `WithJson`.
+- `with`: Custom parser for a field. The type provides `parse_from_env_vars(vars: &EnvVars, var_name, default)` and `get_env_entries(prefix, default)`, see "A parser of your own".
+
+## A parser of your own
+
+A type named in `#[env(with = Type)]` parses its field itself: it provides two associated functions, `parse_from_env_vars(vars: &EnvVars, var_name: impl AsRef<str>, default: Option<&str>) -> Result<Field, EnvStructError>` and `get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Result<Vec<EnvEntry>, EnvStructError>`. The field keeps its own type, and both parses, `with_prefix` and `safe_parse`, call the parser.
+
+```rust
+use envstruct::prelude::*;
+use std::time::Duration;
+
+struct Seconds;
+
+impl Seconds {
+    fn parse_from_env_vars(
+        vars: &EnvVars,
+        var_name: impl AsRef<str>,
+        default: Option<&str>,
+    ) -> Result<Duration, EnvStructError> {
+        u64::parse_from_env_vars(vars, var_name, default).map(Duration::from_secs)
+    }
+
+    fn get_env_entries(
+        prefix: impl AsRef<str>,
+        default: Option<&str>,
+    ) -> Result<Vec<EnvEntry>, EnvStructError> {
+        u64::get_env_entries(prefix, default)
+    }
+}
+
+#[derive(EnvStruct)]
+struct Config {
+    #[env(with = Seconds, default = 30)]
+    timeout: Duration,
+}
+
+assert_eq!(
+    Config::from_vars::<&str, &str>([]).unwrap().timeout,
+    Duration::from_secs(30)
+);
+let (timeout, issues) = Config::safe_parse(&EnvVars::from([("TIMEOUT", "soon")]), "");
+assert!(timeout.is_none());
+assert_eq!(issues.len(), 1);
+assert_eq!(issues[0].code(), "invalid");
+assert_eq!(issues[0].var(), "TIMEOUT");
+```
 
 ## Examples
 

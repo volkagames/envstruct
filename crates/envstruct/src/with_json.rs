@@ -39,6 +39,17 @@ impl<T: for<'a> serde::de::Deserialize<'a>> WithJson<T> {
     ///
     /// * `Ok(T)` if parsing is successful.
     /// * `Err(BoxError)` if parsing fails.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use envstruct::prelude::*;
+    ///
+    /// let ports = WithJson::<Vec<u16>>::parse("[80, 443]").unwrap();
+    /// assert_eq!(ports, vec![80, 443]);
+    /// // a bare `80` is not JSON
+    /// assert!(WithJson::<Vec<u16>>::parse("80").is_err());
+    /// ```
     pub fn parse(val: &str) -> Result<T, BoxError> {
         Ok(serde_json::from_str(val)?)
     }
@@ -54,6 +65,18 @@ impl<T: for<'a> serde::de::Deserialize<'a>> WithJson<T> {
     ///
     /// * `Ok(T)` if parsing is successful.
     /// * `Err(EnvStructError)` if parsing fails or the environment variable is not set.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use envstruct::prelude::*;
+    ///
+    /// // the variable is set nowhere, so its default is taken
+    /// let ports =
+    ///     WithJson::<Vec<u16>>::parse_from_env_var("ENVSTRUCT_DOCTEST_UNSET_PORTS", Some("[80]"))
+    ///         .unwrap();
+    /// assert_eq!(ports, vec![80]);
+    /// ```
     pub fn parse_from_env_var(
         var_name: impl AsRef<str>,
         default: Option<&str>,
@@ -76,6 +99,19 @@ impl<T: for<'a> serde::de::Deserialize<'a>> WithJson<T> {
     ///
     /// * `Ok(T)` if parsing is successful.
     /// * `Err(EnvStructError)` if parsing fails or the environment variable is not set.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use envstruct::prelude::*;
+    ///
+    /// let vars = EnvVars::from([("PORTS", "[80, 443]")]);
+    /// let ports = WithJson::<Vec<u16>>::parse_from_env_vars(&vars, "PORTS", None).unwrap();
+    /// assert_eq!(ports, vec![80, 443]);
+    ///
+    /// let err = WithJson::<Vec<u16>>::parse_from_env_vars(&vars, "MISSING", None).unwrap_err();
+    /// assert!(matches!(err, EnvStructError::MissingEnvVar(_)));
+    /// ```
     pub fn parse_from_env_vars(
         vars: &EnvVars,
         var_name: impl AsRef<str>,
@@ -99,6 +135,21 @@ impl<T: for<'a> serde::de::Deserialize<'a>> WithJson<T> {
     ///
     /// * `Ok(Vec<EnvEntry>)` containing the environment variable entries.
     /// * `Err(EnvStructError)` if an error occurs.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use envstruct::prelude::*;
+    ///
+    /// let entries = WithJson::<Vec<u16>>::get_env_entries("APP_PORTS", Some("[]")).unwrap();
+    /// assert_eq!(entries.len(), 1);
+    /// assert_eq!(entries[0].name, "APP_PORTS");
+    /// assert_eq!(entries[0].default.as_deref(), Some("[]"));
+    /// assert_eq!(
+    ///     entries[0].typ,
+    ///     "envstruct::with_json::WithJson<alloc::vec::Vec<u16>>"
+    /// );
+    /// ```
     pub fn get_env_entries(
         prefix: impl AsRef<str>,
         default: Option<&str>,

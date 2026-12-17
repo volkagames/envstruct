@@ -97,6 +97,17 @@ impl EnvVars {
     }
 
     /// Fetches the variable `name`, like `std::env::var_os`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use envstruct::prelude::*;
+    ///
+    /// let vars = EnvVars::from([("A", "1")]);
+    /// assert_eq!(vars.var_os("A"), Some("1".into()));
+    /// // a variable outside the set is not present, even if the process has it
+    /// assert_eq!(vars.var_os("B"), None);
+    /// ```
     pub fn var_os(&self, name: impl AsRef<OsStr>) -> Option<OsString> {
         match &self.0 {
             Source::Process => std::env::var_os(name),
@@ -107,6 +118,20 @@ impl EnvVars {
     /// Iterates over all variables, like `std::env::vars_os`.
     ///
     /// A fixed set is iterated in the order of its names.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use envstruct::prelude::*;
+    ///
+    /// let vars = EnvVars::from([("B", "2"), ("A", "1")]);
+    /// let names: Vec<String> = vars
+    ///     .vars_os()
+    ///     .map(|(name, _)| name.to_string_lossy().into_owned())
+    ///     .collect();
+    /// // a fixed set is a `BTreeMap`: iterated in the order of its names
+    /// assert_eq!(names, ["A", "B"]);
+    /// ```
     pub fn vars_os(&self) -> Box<dyn Iterator<Item = (OsString, OsString)> + '_> {
         match &self.0 {
             Source::Process => Box::new(std::env::vars_os()),

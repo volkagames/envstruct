@@ -42,7 +42,7 @@ pub struct Limits {
     pub rps: u32,
 }
 
-#[derive(EnvStruct)]
+#[derive(Debug, EnvStruct)]
 pub struct Config {
     #[env(default = "50%")]
     pub load: Percent,
@@ -57,19 +57,6 @@ pub struct Config {
     pub burst: Limits,
     // Every `APP_PORTS_*` variable is an entry: `APP_PORTS_HTTP=80` gives one port.
     pub ports: EnvMap<String, u16>,
-}
-
-// `EnvJson` carries no `Debug` of its own: the field shows the value it wraps.
-impl std::fmt::Debug for Config {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Config")
-            .field("load", &self.load)
-            .field("mode", &self.mode)
-            .field("limits", self.limits.as_ref())
-            .field("burst", &self.burst)
-            .field("ports", &self.ports)
-            .finish()
-    }
 }
 
 fn main() {
