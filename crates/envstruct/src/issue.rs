@@ -23,6 +23,7 @@ use crate::*;
 
 /// How much an issue weighs: an error fails the parse, a warning only reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Severity {
     /// The configuration cannot be used.
     Error,
@@ -64,11 +65,14 @@ pub fn has_errors(issues: &[Box<dyn Issue>]) -> bool {
 
 /// The kinds of [`BasicIssue`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum BasicCode {
     /// A variable with no default is not set.
     Missing,
     /// A variable's value does not parse.
     Invalid,
+    /// A value that parsed, but that a check, such as a `refine`, refuses.
+    Rejected,
     /// A field's default does not parse: a fault of the program, never softened.
     InvalidDefault,
     /// A variable's value is not valid unicode.
@@ -90,6 +94,7 @@ impl BasicCode {
         match self {
             BasicCode::Missing => "missing",
             BasicCode::Invalid => "invalid",
+            BasicCode::Rejected => "rejected",
             BasicCode::InvalidDefault => "invalid_default",
             BasicCode::NotUnicode => "not_unicode",
             BasicCode::InvalidKey => "invalid_key",
@@ -159,6 +164,10 @@ impl std::fmt::Display for BasicIssue {
             BasicCode::Invalid => match &self.value {
                 Some(value) => write!(f, "`{var}`: value `{value}` does not parse"),
                 None => write!(f, "`{var}` does not parse"),
+            },
+            BasicCode::Rejected => match &self.value {
+                Some(value) => write!(f, "`{var}`: value `{value}` is rejected"),
+                None => write!(f, "`{var}` is rejected"),
             },
             BasicCode::InvalidDefault => match &self.value {
                 Some(value) => write!(f, "`{var}`: default `{value}` does not parse"),
@@ -271,6 +280,10 @@ impl std::fmt::Display for Hidden {
             write!(f, "`{var}`: default `{SECRET_VALUE}` does not parse")
         } else if code == BasicCode::InvalidDefault.as_str() {
             write!(f, "the default of `{var}` does not parse")
+        } else if code == BasicCode::Rejected.as_str() && self.had_value {
+            write!(f, "`{var}`: value `{SECRET_VALUE}` is rejected")
+        } else if code == BasicCode::Rejected.as_str() {
+            write!(f, "`{var}` is rejected")
         } else if code == BasicCode::NotUnicode.as_str() {
             write!(f, "`{var}` is not valid unicode")
         } else {

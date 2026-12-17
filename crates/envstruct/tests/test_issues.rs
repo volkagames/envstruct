@@ -921,3 +921,15 @@ fn a_map_on_that_reads_a_variable_of_a_section_off_keeps_its_error() {
         ]
     );
 }
+
+// catches: `BasicCode::Rejected` falling into another code's text
+#[test]
+fn a_rejected_value_reads_as_refused_not_unparsed() {
+    let issue = BasicIssue::new("APP_X", BasicCode::Rejected, Severity::Error).with_value("7");
+    assert_eq!(issue.code(), "rejected");
+    assert_eq!(issue.to_string(), "`APP_X`: value `7` is rejected");
+
+    let issue = BasicIssue::new("APP_X", BasicCode::Rejected, Severity::Error);
+    assert_eq!(issue.code(), "rejected");
+    assert_eq!(issue.to_string(), "`APP_X` is rejected");
+}

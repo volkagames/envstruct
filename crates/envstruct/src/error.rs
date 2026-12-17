@@ -7,6 +7,7 @@ const CAPTION: &str = "Configuration from environment variables failed";
 
 /// Represents errors that can occur while processing environment variables.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum EnvStructError {
     /// Error that occurs when an environment variable cannot be parsed.
     ///

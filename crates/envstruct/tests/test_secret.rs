@@ -507,3 +507,51 @@ fn the_default_of_a_secret_stand_in_is_hidden() {
         assert!(!text.contains("SECRET-"), "{text}");
     }
 }
+
+fn refine_refused(refused: &Refused, ctx: &mut RefineCtx<'_>) {
+    ctx.push(
+        BasicIssue::new(
+            ctx.var("key").unwrap(),
+            BasicCode::Rejected,
+            Severity::Error,
+        )
+        .with_value(refused.key.clone()),
+    );
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = refine_refused)]
+struct Refused {
+    key: String,
+}
+
+#[derive(EnvStruct, Debug)]
+struct Refusing {
+    #[env(secret)]
+    refused: Refused,
+}
+
+// catches: a `rejected` issue inside a secret field falling back to the generic hidden text
+#[test]
+fn a_rejected_secret_value_is_hidden() {
+    let vars = EnvVars::from([("APP_REFUSED_KEY", "SECRET-15")]);
+    let (value, issues) = Refusing::safe_parse(&vars, "APP");
+    assert!(value.is_none());
+    let summary: Vec<_> = issues
+        .iter()
+        .map(|issue| (issue.var(), issue.code(), issue.value(), issue.to_string()))
+        .collect();
+    assert_eq!(
+        summary,
+        [(
+            "APP_REFUSED_KEY",
+            "rejected",
+            Some(SECRET_VALUE),
+            format!("`APP_REFUSED_KEY`: value `{SECRET_VALUE}` is rejected"),
+        )]
+    );
+    for issue in &issues {
+        let text = shown(&**issue);
+        assert!(!text.contains("SECRET-"), "{text}");
+    }
+}
