@@ -25,6 +25,25 @@
 use crate::*;
 
 /// How much an issue weighs: an error fails the parse, a warning only reports.
+///
+/// # Examples
+///
+/// ```rust
+/// use envstruct::prelude::*;
+///
+/// #[derive(EnvStruct, Debug)]
+/// struct Config {
+///     port: u16,
+/// }
+///
+/// let (_, issues) = Config::safe_parse(&EnvVars::from([("APP_PORT", "http")]), "APP");
+/// let name = match issues[0].severity() {
+///     Severity::Error => "error",
+///     Severity::Warning => "warning",
+///     _ => "other", // the enum is `#[non_exhaustive]`
+/// };
+/// assert_eq!(name, "error"); // a value that does not parse is an error
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Severity {
@@ -39,6 +58,43 @@ pub enum Severity {
 /// The library reads an issue only through these methods, never by downcasting it, so an
 /// application may record issues of its own type (see [`RefineCtx::push`]). Its cause, when it has
 /// one, is [`std::error::Error::source`].
+///
+/// # Examples
+///
+/// An application records an issue of its own type from a `refine` check.
+///
+/// ```rust
+/// use envstruct::prelude::*;
+///
+/// #[derive(Debug)] struct Deprecated { var: String }
+/// impl std::fmt::Display for Deprecated {
+///     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+///         write!(f, "`{}` is deprecated", self.var)
+///     }
+/// }
+/// impl std::error::Error for Deprecated {}
+/// impl Issue for Deprecated {
+///     fn var(&self) -> &str { &self.var }
+///     fn code(&self) -> &str { "deprecated" }
+///     fn severity(&self) -> Severity { Severity::Warning }
+/// }
+/// fn refine_config(config: &Config, ctx: &mut RefineCtx<'_>) {
+///     if config.timeout != 0 {
+///         ctx.push(Deprecated { var: ctx.var("timeout").unwrap() });
+///     }
+/// }
+/// #[derive(EnvStruct, Debug)]
+/// #[env(refine = refine_config)]
+/// struct Config {
+///     #[env(default = 0)]
+///     timeout: u32,
+/// }
+/// let (config, issues) = Config::safe_parse(&EnvVars::from([("APP_TIMEOUT", "5")]), "APP");
+/// assert!(config.is_some()); // a warning does not fail the parse
+/// assert_eq!(issues.len(), 1);
+/// assert_eq!((issues[0].var(), issues[0].code(), issues[0].severity(), issues[0].to_string()),
+///     ("APP_TIMEOUT", "deprecated", Severity::Warning, "`APP_TIMEOUT` is deprecated".to_owned()));
+/// ```
 pub trait Issue: std::error::Error + Send + Sync + 'static {
     /// The full name of the variable the issue is about.
     fn var(&self) -> &str;
@@ -60,6 +116,24 @@ pub trait Issue: std::error::Error + Send + Sync + 'static {
 pub type Issues = Vec<Box<dyn Issue>>;
 
 /// Returns `true` if any of `issues` is an error.
+///
+/// # Examples
+///
+/// ```rust
+/// use envstruct::prelude::*;
+///
+/// #[derive(EnvStruct, Debug)]
+/// struct Config {
+///     port: u16,
+/// }
+///
+/// let (_, issues) = Config::safe_parse(&EnvVars::from([("APP_PORT", "http")]), "APP");
+/// assert!(has_errors(&issues)); // `http` does not parse
+///
+/// let (_, issues) = Config::safe_parse(&EnvVars::from([("APP_PORT", "80")]), "APP");
+/// assert!(issues.is_empty());
+/// assert!(!has_errors(&issues));
+/// ```
 pub fn has_errors(issues: &[Box<dyn Issue>]) -> bool {
     issues
         .iter()
@@ -67,6 +141,21 @@ pub fn has_errors(issues: &[Box<dyn Issue>]) -> bool {
 }
 
 /// The kinds of [`BasicIssue`].
+///
+/// # Examples
+///
+/// ```rust
+/// use envstruct::prelude::*;
+///
+/// #[derive(EnvStruct, Debug)]
+/// struct Config {
+///     host: String,
+/// }
+///
+/// let (_, issues) = Config::safe_parse(&EnvVars::from([("OTHER", "1")]), "APP");
+/// assert_eq!(issues[0].code(), BasicCode::Missing.as_str()); // `APP_HOST` is not set
+/// assert_eq!(BasicCode::Missing.as_str(), "missing"); // the stable word it reports
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BasicCode {
@@ -115,6 +204,21 @@ impl BasicCode {
 
 /// The library's own issue: what the derive, the parse types and [`EnvStructIssues::unknown_vars`]
 /// find.
+///
+/// # Examples
+///
+/// ```rust
+/// use envstruct::prelude::*;
+///
+/// let issue = BasicIssue::new("APP_PORT", BasicCode::Rejected, Severity::Error)
+///     .with_value("0");
+/// assert_eq!(issue.var(), "APP_PORT");
+/// assert_eq!(issue.code(), "rejected");
+/// assert_eq!(issue.severity(), Severity::Error);
+/// assert_eq!(issue.value(), Some("0"));
+/// assert_eq!(issue.kind(), &BasicCode::Rejected);
+/// assert_eq!(issue.to_string(), "`APP_PORT`: value `0` is rejected");
+/// ```
 #[derive(Debug)]
 pub struct BasicIssue {
     var: String,
@@ -137,6 +241,20 @@ impl BasicIssue {
     }
 
     /// A warning that `var` is set but has no effect while `without` is not.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use envstruct::prelude::*;
+    ///
+    /// let issue = BasicIssue::ignored("APP_TLS_CERT", "APP_TLS_ENABLED");
+    /// assert_eq!(issue.code(), "ignored");
+    /// assert_eq!(issue.severity(), Severity::Warning);
+    /// assert_eq!(
+    ///     issue.to_string(),
+    ///     "`APP_TLS_CERT` has no effect while `APP_TLS_ENABLED` is not set"
+    /// );
+    /// ```
     pub fn ignored(var: impl Into<String>, without: impl Into<String>) -> Self {
         Self::new(
             var,
@@ -154,6 +272,20 @@ impl BasicIssue {
     }
 
     /// The same issue with `source` as its cause.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use envstruct::prelude::*;
+    ///
+    /// let err = "x".parse::<u16>().unwrap_err();
+    /// let text = err.to_string();
+    /// let issue = BasicIssue::new("APP_PORT", BasicCode::Invalid, Severity::Error)
+    ///     .with_value("x")
+    ///     .with_source(err);
+    /// let source = std::error::Error::source(&issue).expect("the issue keeps its cause");
+    /// assert_eq!(source.to_string(), text); // the ParseIntError's own text
+    /// ```
     pub fn with_source(mut self, source: impl Into<BoxError>) -> Self {
         self.source = Some(source.into());
         self
@@ -354,6 +486,34 @@ impl Issue for Hidden {
 /// An error recorded while its section, switched off, was parsed, or an error a `refine` of an
 /// enclosing struct recorded about a variable of that section: a warning, its original issue the
 /// cause.
+///
+/// # Examples
+///
+/// ```rust
+/// use envstruct::prelude::*;
+///
+/// #[derive(EnvStruct, Debug, Default)]
+/// struct Mail {
+///     #[env(gate)]
+///     enabled: bool,
+///     #[env(default = 25)]
+///     port: u16,
+/// }
+/// #[derive(EnvStruct, Debug)]
+/// struct Config {
+///     mail: Mail,
+/// }
+///
+/// let vars = EnvVars::from([("APP_MAIL_ENABLED", "false"), ("APP_MAIL_PORT", "smtp")]);
+/// let (config, issues) = Config::safe_parse(&vars, "APP");
+/// assert_eq!(config.expect("the off section is still built").mail.port, 25);
+/// assert_eq!(issues.len(), 1);
+/// assert_eq!((issues[0].var(), issues[0].code(), issues[0].severity()),
+///     ("APP_MAIL_PORT", "invalid", Severity::Warning));
+/// assert_eq!(issues[0].to_string(),
+///     "`APP_MAIL_PORT` is ignored while `APP_MAIL_ENABLED` turns its section off");
+/// assert!(std::error::Error::source(&*issues[0]).is_some()); // the original error
+/// ```
 #[derive(Debug)]
 pub struct Softened {
     inner: Box<dyn Issue>,
@@ -409,6 +569,38 @@ impl Issue for Softened {
 
 /// A switch for `#[env(gate)]`: `bool` is off at `false`, `Option<T>` when it holds an off `T`, so
 /// an unset `Option<bool>` is not off.
+///
+/// # Examples
+///
+/// ```rust
+/// use envstruct::prelude::*;
+///
+/// #[derive(EnvStruct, Debug, Default)]
+/// struct Ftps {
+///     #[env(flatten, gate)] // APP_FTPS is the switch of the section
+///     pin: Option<bool>,
+///     port: u16,
+/// }
+/// #[derive(EnvStruct, Debug)]
+/// struct Config {
+///     ftps: Ftps,
+/// }
+///
+/// // unset is on: the missing `port` is an error
+/// let (config, issues) = Config::safe_parse(&EnvVars::from([("OTHER", "1")]), "APP");
+/// assert!(config.is_none());
+/// assert_eq!((issues[0].var(), issues[0].code()), ("APP_FTPS_PORT", "missing"));
+///
+/// // the section off: its unset variables are not reported
+/// let (config, issues) = Config::safe_parse(&EnvVars::from([("APP_FTPS", "false")]), "APP");
+/// assert_eq!(config.expect("the off section is still built").ftps.port, 0);
+/// assert!(issues.is_empty());
+///
+/// assert!(false.is_off());
+/// assert!(!true.is_off());
+/// assert!(!None::<bool>.is_off()); // an unset switch is on
+/// assert!(Some(false).is_off());
+/// ```
 pub trait Gate {
     /// Whether the switch turns its section off.
     fn is_off(&self) -> bool;
@@ -436,6 +628,27 @@ impl<T: Gate> Gate for Option<T> {
 /// off once it is done. Its variables are then remembered, so an error a `refine` of an enclosing
 /// struct records about one of them is softened too, unless a field still on reads that variable;
 /// only `safe_parse` lists the fields, so a sink a parse is called with directly cannot tell.
+///
+/// # Examples
+///
+/// ```rust
+/// use envstruct::prelude::*;
+///
+/// #[derive(EnvStruct, Debug)]
+/// struct Config {
+///     port: u16,
+/// }
+///
+/// // a sink serves one parse: use a new one for each parse
+/// let mut sink = IssueSink::new();
+/// let vars = EnvVars::from([("APP_PORT", "http")]);
+/// let value = Config::collect_from_env_vars(&vars, "APP", None, &mut sink);
+/// assert!(value.is_none());
+/// assert_eq!(sink.issues().len(), 1);
+///
+/// let issues = sink.into_issues(); // the issues, in the order found
+/// assert_eq!(issues[0].code(), "invalid");
+/// ```
 #[derive(Debug, Default)]
 pub struct IssueSink {
     issues: Issues,
@@ -698,6 +911,36 @@ impl IssueSink {
 /// The check has the signature `fn(&Self, &mut RefineCtx<'_>)` and runs once the struct is built,
 /// with each of its own fields parsed; otherwise it does not run. A section below that is off may
 /// hold stand-ins for fields that failed, so a check that reads one looks at its switch.
+///
+/// # Examples
+///
+/// A check across two fields: a certificate set while TLS is off has no effect.
+///
+/// ```rust
+/// use envstruct::prelude::*;
+///
+/// fn refine_tls(tls: &Tls, ctx: &mut RefineCtx<'_>) {
+///     if !tls.enabled && !tls.cert.is_empty() {
+///         ctx.push(BasicIssue::ignored(ctx.var("cert").unwrap(), ctx.var("enabled").unwrap()));
+///     }
+/// }
+///
+/// #[derive(EnvStruct, Debug)]
+/// #[env(refine = refine_tls)]
+/// struct Tls {
+///     #[env(default = false)]
+///     enabled: bool,
+///     #[env(default = "")]
+///     cert: String,
+/// }
+///
+/// let vars = EnvVars::from([("APP_CERT", "/etc/cert.pem")]);
+/// let (tls, issues) = Tls::safe_parse(&vars, "APP");
+/// assert!(tls.is_some()); // a warning does not fail the parse
+/// assert_eq!(issues.len(), 1);
+/// assert_eq!((issues[0].var(), issues[0].code(), issues[0].severity()),
+///     ("APP_CERT", "ignored", Severity::Warning));
+/// ```
 pub struct RefineCtx<'a> {
     prefix: &'a str,
     sink: &'a mut IssueSink,
@@ -739,6 +982,39 @@ impl<'a> RefineCtx<'a> {
     /// field that is not a derived struct (a primitive, a map, a type written by hand, or a field
     /// read `with` a parser of its own). Since field names are fixed in the code, `None` means the
     /// name is wrong there.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use envstruct::prelude::*;
+    ///
+    /// fn refine_config(config: &Config, ctx: &mut RefineCtx<'_>) {
+    ///     assert_eq!(ctx.prefix(), "APP");
+    ///     assert_eq!(ctx.var("domain"), Some("APP_HOST".into())); // #[env(name = "host")]
+    ///     assert_eq!(ctx.var("s3.port"), Some("APP_S3_PORT".into())); // a dotted path
+    ///     assert_eq!(ctx.var("s3"), Some("APP_S3".into())); // the prefix of a nested struct
+    ///     assert_eq!(ctx.var("nope"), None); // no such field: a mistake in the code
+    ///     let var = ctx.var("s3.port").unwrap();
+    ///     ctx.push(BasicIssue::new(var, BasicCode::Rejected, Severity::Warning));
+    /// }
+    ///
+    /// #[derive(EnvStruct, Debug)]
+    /// struct S3 {
+    ///     port: u16,
+    /// }
+    /// #[derive(EnvStruct, Debug)]
+    /// #[env(refine = refine_config)]
+    /// struct Config {
+    ///     #[env(name = "host")]
+    ///     domain: String,
+    ///     s3: S3,
+    /// }
+    ///
+    /// let vars = EnvVars::from([("APP_HOST", "db"), ("APP_S3_PORT", "9000")]);
+    /// let (config, issues) = Config::safe_parse(&vars, "APP");
+    /// assert!(config.is_some()); // the check ran, and every assertion inside it held
+    /// assert_eq!((issues[0].var(), issues[0].code()), ("APP_S3_PORT", "rejected"));
+    /// ```
     pub fn var(&self, field: &str) -> Option<String> {
         (self.env_var)(self.prefix, field)
     }
@@ -746,6 +1022,43 @@ impl<'a> RefineCtx<'a> {
     /// Records `issue`; an error about a variable, or a prefix, that only sections switched off
     /// read is softened, except a default that does not parse. A variable a field still on reads
     /// stays an error (under `safe_parse`, which lists the fields).
+    ///
+    /// # Examples
+    ///
+    /// A check that rejects a whole section: its error is softened while the section is off.
+    ///
+    /// ```rust
+    /// use envstruct::prelude::*;
+    /// fn refine_config(config: &Config, ctx: &mut RefineCtx<'_>) {
+    ///     if config.mail.host == "localhost" {
+    ///         ctx.push(BasicIssue::new(ctx.var("mail").unwrap(), BasicCode::Rejected, Severity::Error));
+    ///     }
+    /// }
+    /// #[derive(EnvStruct, Debug, Default)]
+    /// struct Mail {
+    ///     #[env(gate)]
+    ///     enabled: bool,
+    ///     #[env(default = "localhost")]
+    ///     host: String,
+    /// }
+    /// #[derive(EnvStruct, Debug)]
+    /// #[env(refine = refine_config)]
+    /// struct Config {
+    ///     mail: Mail,
+    /// }
+    /// // the section is off: the error about `APP_MAIL` becomes a warning
+    /// let vars = EnvVars::from([("APP_MAIL_ENABLED", "false")]);
+    /// let (config, issues) = Config::safe_parse(&vars, "APP");
+    /// assert!(config.is_some());
+    /// assert_eq!((issues[0].var(), issues[0].code(), issues[0].severity()),
+    ///     ("APP_MAIL", "rejected", Severity::Warning));
+    /// // the section is on: the same issue is an error
+    /// let vars = EnvVars::from([("APP_MAIL_ENABLED", "true")]);
+    /// let (config, issues) = Config::safe_parse(&vars, "APP");
+    /// assert!(config.is_none());
+    /// assert_eq!((issues[0].var(), issues[0].code(), issues[0].severity()),
+    ///     ("APP_MAIL", "rejected", Severity::Error));
+    /// ```
     pub fn push(&mut self, issue: impl Issue) {
         self.sink.push_refined(Box::new(issue));
     }
@@ -758,6 +1071,35 @@ pub trait EnvStructIssues: EnvParseNested {
     /// Returns the value only when no issue is an error, with every issue found, warnings included.
     /// The fields' variables are listed first, so that an error a `refine` records about a variable
     /// a field still on reads is not softened; a failure to list them is an error.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use envstruct::prelude::*;
+    ///
+    /// #[derive(EnvStruct, Debug)]
+    /// struct Config {
+    ///     host: String,
+    ///     port: u16,
+    ///     #[env(default = 4)]
+    ///     workers: u8,
+    /// }
+    ///
+    /// // every issue is reported, not only the first failure
+    /// let vars = EnvVars::from([("APP_PORT", "http")]);
+    /// let (config, issues) = Config::safe_parse(&vars, "APP");
+    /// assert!(config.is_none()); // an error fails the parse
+    /// let found: Vec<(&str, &str)> = issues
+    ///     .iter()
+    ///     .map(|issue| (issue.var(), issue.code()))
+    ///     .collect();
+    /// assert_eq!(found, [("APP_HOST", "missing"), ("APP_PORT", "invalid")]);
+    ///
+    /// let vars = EnvVars::from([("APP_HOST", "db"), ("APP_PORT", "5432")]);
+    /// let (config, issues) = Config::safe_parse(&vars, "APP");
+    /// assert_eq!(config.expect("no errors").workers, 4); // the declared default applies
+    /// assert!(issues.is_empty());
+    /// ```
     fn safe_parse(vars: &EnvVars, prefix: impl AsRef<str>) -> (Option<Self>, Issues)
     where
         Self: Sized,
@@ -782,6 +1124,27 @@ pub trait EnvStructIssues: EnvParseNested {
     /// # Errors
     ///
     /// Returns an `EnvStructError` if the fields' names cannot be listed.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use envstruct::prelude::*;
+    ///
+    /// #[derive(EnvStruct, Debug)]
+    /// struct Config {
+    ///     port: u16,
+    /// }
+    ///
+    /// let vars = EnvVars::from([
+    ///     ("APP_PORT", "80"),
+    ///     ("APP_PROT", "81"), // a typo: no field reads it
+    ///     ("OTHER", "1"), // outside the namespace, so not listed
+    /// ]);
+    /// let unknown = Config::unknown_vars(&vars, "APP", "APP_").unwrap();
+    /// assert_eq!(unknown.len(), 1);
+    /// assert_eq!((unknown[0].var(), unknown[0].code(), unknown[0].severity()),
+    ///     ("APP_PROT", "unknown", Severity::Warning));
+    /// ```
     fn unknown_vars(
         vars: &EnvVars,
         prefix: impl AsRef<str>,
