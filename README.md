@@ -202,8 +202,8 @@ Every public type and trait carries a runnable example in the API documentation;
 |---|---|---|
 | `basic` | The basic setup: a nested config with defaults, read from the environment, printed with its usage table | `MY_APP_FILE_PATH=/tmp/app.log cargo run -p envstruct --example basic` |
 | `usage` | The usage table of a config holding every supported type | `cargo run -p envstruct --example usage` |
-| `issues` | Collecting every issue of one parse: `safe_parse`, a `refine`, a `gate` and `unknown_vars` | `APP_PORT=http APP_MAIL_ENABLED=false APP_MAIL_PORT=x APP_PROT=1 cargo run -p envstruct --example issues` |
-| `custom_types` | The types an application brings: `EnvParsePrimitive`, an enum parsed through `FromStr`, JSON read as `EnvJson` and with `WithJson`, `EnvMap` | `APP_LOAD=75% APP_MODE=remote 'APP_LIMITS={"rps":5}' 'APP_BURST={"rps":9}' APP_PORTS_HTTP=80 cargo run -p envstruct --example custom_types` |
+| `issues` | Collecting every issue of one parse: `safe_parse`, a `refine`, a `gate` and `unknown_vars` | `APP_PORT=http APP_MAIL_ENABLED=true APP_MAIL_HOST=localhost APP_PROT=1 cargo run -p envstruct --example issues` |
+| `custom_types` | The types an application brings: `EnvParsePrimitive`, an enum parsed through `FromStr`, JSON read as `EnvJson` and with `WithJson`, `EnvMap` | `APP_LOAD=75% APP_MODE=remote APP_LIMITS='{"rps":5}' APP_BURST='{"rps":9}' APP_PORTS_HTTP=80 cargo run -p envstruct --example custom_types` |
 | `secrets` | `#[env(secret)]`: the values shown nowhere, the usage table and the issues of `safe_parse` included | `APP_DB_DSN=postgres://db APP_DB_PIN=hunter2 cargo run -p envstruct --example secrets` |
 
 ## License

@@ -5,7 +5,8 @@
 
 use envstruct::prelude::*;
 
-#[derive(EnvStruct, Debug)]
+// no `Debug`: printing the config would show the secrets
+#[derive(EnvStruct)]
 pub struct Db {
     pub dsn: String,
 
@@ -21,7 +22,7 @@ pub struct Db {
     pub pin: u32,
 }
 
-#[derive(EnvStruct, Debug)]
+#[derive(EnvStruct)]
 pub struct Config {
     pub db: Db,
 }
@@ -38,16 +39,17 @@ fn main() {
         // for a secret variable `value()` is `Some("<secret>")` and the text quotes nothing
         let value = issue.value();
         eprintln!(
-            "{:?} {} {}: {issue} [value: {value:?}]",
+            "{:?} {}: {issue} [value: {value:?}]",
             issue.severity(),
-            issue.code(),
-            issue.var()
+            issue.code()
         );
     }
 
     match config {
-        // printing the config itself would show the secrets: a program keeps them inside
         Some(_) => println!("the config parsed"),
-        None => eprintln!("the config did not parse: fix the issues above and run again"),
+        None => {
+            eprintln!("the config did not parse: fix the issues above and run again");
+            std::process::exit(1);
+        }
     }
 }

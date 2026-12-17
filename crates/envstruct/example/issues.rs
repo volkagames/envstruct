@@ -2,7 +2,9 @@
 //! stopping at the first failure, and `Config::unknown_vars` lists the variables no
 //! field reads, e.g. a typo like `APP_PROT`. The program exits with 1 while an error
 //! stands, else it prints the config. Run it with variables of your own, e.g.
-//! `APP_PORT=http APP_MAIL_ENABLED=false APP_PROT=1 cargo run -p envstruct --example issues`.
+//! `APP_PORT=http APP_MAIL_ENABLED=true APP_MAIL_HOST=localhost APP_PROT=1 cargo run -p envstruct
+//! --example issues` (an invalid port, a rejected host, a typo), or with the mail off, where its
+//! errors are warnings: `APP_PORT=8080 APP_MAIL_PORT=x cargo run -p envstruct --example issues`.
 
 use envstruct::prelude::*;
 
@@ -17,14 +19,14 @@ fn refuse_local_host(mail: &Mail, ctx: &mut RefineCtx<'_>) {
     }
 }
 
-#[derive(EnvStruct, Debug, Default)]
+#[derive(EnvStruct, Debug)]
 #[env(refine = refuse_local_host)]
 pub struct Mail {
     // `APP_MAIL_ENABLED=false` switches the section off: its errors become warnings
     #[env(gate, default = false)]
     pub enabled: bool,
 
-    #[env(default = "localhost")]
+    // required while the mail is on; unset while it is off, it is not reported
     pub host: String,
 
     #[env(default = 25)]
@@ -57,12 +59,8 @@ fn main() {
     }
 
     for issue in &issues {
-        eprintln!(
-            "{:?} {} {}: {issue}",
-            issue.severity(),
-            issue.code(),
-            issue.var()
-        );
+        // the text names the variable
+        eprintln!("{:?} {}: {issue}", issue.severity(), issue.code());
     }
 
     match config {

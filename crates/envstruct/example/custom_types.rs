@@ -20,12 +20,6 @@ impl EnvParsePrimitive for Percent {
     }
 }
 
-impl std::fmt::Display for Percent {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}%", self.0)
-    }
-}
-
 #[derive(Debug, Clone, EnvStruct)]
 pub enum Mode {
     Local,
@@ -79,12 +73,18 @@ impl std::fmt::Debug for Config {
 }
 
 fn main() {
-    match Config::with_prefix("APP") {
-        Ok(config) => println!("{config:#?}"),
-        Err(err) => eprintln!("{err}"),
-    }
     match Config::usage_with_prefix("APP") {
         Ok(usage) => println!("{usage}"),
         Err(err) => eprintln!("{err}"),
+    }
+    match Config::with_prefix("APP") {
+        Ok(config) => {
+            println!("{config:#?}");
+            println!("load: {}%", config.load.0);
+        }
+        Err(err) => {
+            eprintln!("{err}");
+            std::process::exit(1);
+        }
     }
 }
