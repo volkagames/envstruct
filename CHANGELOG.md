@@ -71,6 +71,9 @@ reads every name under its prefix, so mark a map whose prefix covers a secret to
   dependency: an older compiler now stops at that message instead of a build error.
 - The README is the crate's documentation, its examples run as doctests, and docs.rs builds it with
   every feature.
+- Every public type and trait carries a runnable example in its documentation, and three new
+  programs (`issues`, `custom_types`, `secrets`) show whole use cases; the README lists them with
+  the command to run each.
 - An `Option` of a map (`Option<EnvMap<_, _>>`) was always `None`; it is now `Some` once a variable
   under its prefix is set. `EnvMap` implements `Default`.
 - A map reads its entries in the order of their names, so the error the fail-fast parse returns for a
