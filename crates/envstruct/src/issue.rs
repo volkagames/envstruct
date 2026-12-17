@@ -399,7 +399,8 @@ impl<T: Gate> Gate for Option<T> {
 ///
 /// A section switched off is softened by scope: what was recorded while it was parsed is switched
 /// off once it is done. Its variables are then remembered, so an error a `refine` of an enclosing
-/// struct records about one of them is softened too, unless a field still on reads that variable.
+/// struct records about one of them is softened too, unless a field still on reads that variable;
+/// only `safe_parse` lists the fields, so a sink a parse is called with directly cannot tell.
 #[derive(Debug, Default)]
 pub struct IssueSink {
     issues: Issues,
@@ -431,13 +432,11 @@ pub struct SinkMark {
 }
 
 /// Whether the field name `name` reads `var`, or lies under `var` taken as a prefix: a map's or a
-/// nested struct's prefix, as `RefineCtx::var` gives it, covers every name below it.
+/// nested struct's prefix, as `RefineCtx::var` gives it, covers every name below it. The empty
+/// prefix, a flattened section at the root, covers every name.
 fn covers(name: &str, var: &str) -> bool {
-    if reads(name, var) {
+    if reads(name, var) || var.is_empty() {
         return true;
-    }
-    if var.is_empty() {
-        return false;
     }
     let prefix = format!("{var}_");
     let name = name.strip_suffix('*').unwrap_or(name);

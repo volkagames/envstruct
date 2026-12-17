@@ -1073,3 +1073,39 @@ fn a_section_off_inside_a_section_off_is_remembered_once() {
         vec![issue("APP_O_INNER_PORT", "invalid", Severity::Error)]
     );
 }
+
+#[derive(EnvStruct, Debug, Default)]
+struct RootSection {
+    #[env(gate)]
+    sec_on: bool,
+    #[env(flatten)]
+    rest: EnvMap<String, String>,
+}
+
+fn refine_root(_: &RootPrefix, ctx: &mut RefineCtx<'_>) {
+    // the flattened section at the root reads under the empty prefix
+    let var = ctx.var("sec").unwrap();
+    ctx.push(BasicIssue::new(var, BasicCode::Invalid, Severity::Error));
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = refine_root)]
+struct RootPrefix {
+    #[env(flatten)]
+    sec: RootSection,
+    #[env(default = 1)]
+    port: u16,
+}
+
+#[test]
+fn an_error_about_the_root_prefix_a_field_on_reads_under_stays_an_error() {
+    // catches: an empty prefix covering no name but the root map's `*`: the map is off, so the
+    // error was softened although `PORT` and the gate `SEC_ON`, both on, read under it
+    let vars = EnvVars::from([("SEC_ON", "false"), ("PORT", "7")]);
+    let (value, issues) = RootPrefix::safe_parse(&vars, "");
+    assert!(value.is_none(), "{issues:?}");
+    assert_eq!(
+        summary(&issues),
+        vec![issue("", "invalid", Severity::Error)]
+    );
+}
