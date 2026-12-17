@@ -79,6 +79,11 @@ pub enum BasicCode {
     NotUnicode,
     /// A map's key does not parse.
     InvalidKey,
+    /// A map's variable gives the same key as an earlier one, named here.
+    DuplicateKey {
+        /// The earlier variable that gives this key.
+        first: String,
+    },
     /// A variable under the configuration's namespace that no field reads.
     Unknown,
     /// A variable that has no effect without another one, named here.
@@ -98,6 +103,7 @@ impl BasicCode {
             BasicCode::InvalidDefault => "invalid_default",
             BasicCode::NotUnicode => "not_unicode",
             BasicCode::InvalidKey => "invalid_key",
+            BasicCode::DuplicateKey { .. } => "duplicate_key",
             BasicCode::Unknown => "unknown",
             BasicCode::Ignored { .. } => "ignored",
         }
@@ -175,6 +181,9 @@ impl std::fmt::Display for BasicIssue {
             },
             BasicCode::NotUnicode => write!(f, "`{var}` is not valid unicode"),
             BasicCode::InvalidKey => write!(f, "`{var}` is not a valid key"),
+            BasicCode::DuplicateKey { first } => {
+                write!(f, "`{var}` gives the same key as `{first}`")
+            }
             BasicCode::Unknown => write!(f, "`{var}` is read by no setting"),
             BasicCode::Ignored { without } => {
                 write!(f, "`{var}` has no effect while `{without}` is not set")
@@ -237,6 +246,9 @@ impl From<EnvStructError> for BasicIssue {
             EnvStructError::InvalidVarFormat(var_name) => {
                 Self::new(var_name, BasicCode::NotUnicode, Severity::Error)
             }
+            EnvStructError::DuplicateKey { var_name, first } => {
+                Self::new(var_name, BasicCode::DuplicateKey { first }, Severity::Error)
+            }
         }
     }
 }
@@ -284,6 +296,11 @@ impl std::fmt::Display for Hidden {
             write!(f, "`{var}`: value `{SECRET_VALUE}` is rejected")
         } else if code == BasicCode::Rejected.as_str() {
             write!(f, "`{var}` is rejected")
+        } else if code == "duplicate_key" {
+            // the word of `BasicCode::DuplicateKey`, which holds the other variable's name and so
+            // has no value to ask for it; a `Hidden` issue keeps only the code, so its text cannot
+            // name the earlier variable and stays generic
+            write!(f, "`{var}` gives the same key as another variable")
         } else if code == BasicCode::NotUnicode.as_str() {
             write!(f, "`{var}` is not valid unicode")
         } else {
