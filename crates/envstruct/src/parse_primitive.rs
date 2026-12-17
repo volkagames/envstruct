@@ -106,6 +106,12 @@ pub trait EnvParsePrimitive {
             default: default.map(|v| v.to_string()),
         }])
     }
+
+    /// A primitive has no fields: always `None`. See [`EnvParseNested::env_var`].
+    fn env_var(prefix: &str, field: &str) -> Option<String> {
+        let _ = (prefix, field);
+        None
+    }
 }
 
 /// The value of `parsed`, or `None` with its failure recorded in `sink`. Called by the derive for a
