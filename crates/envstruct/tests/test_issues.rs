@@ -371,7 +371,8 @@ fn a_variable_two_fields_read_is_softened_only_where_the_section_off_reads_it() 
 #[test]
 fn a_direct_collect_softens_only_the_section_off() {
     // catches softening by name alone: the active field's error would become a warning, since
-    // nothing but the direct collect guarded a variable two fields read
+    // nothing but `parse`'s listing guarded a variable two fields read, and a direct collect has
+    // none
     let vars = EnvVars::from([("APP_SEC", "false"), ("APP_SEC_PORT", "x")]);
     let mut sink = IssueSink::new();
     let value = Shared::collect_from_env_vars(&vars, "APP", None, &mut sink);

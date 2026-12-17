@@ -29,6 +29,16 @@ impl Port {
     fn get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Vec<EnvEntry> {
         <u16 as EnvParsePrimitive>::get_env_entries(prefix, default)
     }
+
+    /// Names any path below the field, so a derive that delegated a rest past a `with` field
+    /// would compile and answer with a name.
+    #[allow(dead_code)]
+    fn env_var(prefix: &str, field: &str) -> Option<String> {
+        Some(format!(
+            "{prefix}_{}",
+            field.replace('.', "_").to_uppercase()
+        ))
+    }
 }
 
 #[derive(EnvStruct, Debug)]

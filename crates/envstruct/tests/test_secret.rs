@@ -61,6 +61,9 @@ fn parse_hides_every_secret_value_and_shows_the_rest() {
         let text = shown(issue);
         assert!(!text.contains("SECRET-"), "{text}");
     }
+    // what a failed parse prints is the report: its lines quote no secret either
+    let printed = format!("{report} {report:?} {report:#?}");
+    assert!(!printed.contains("SECRET-"), "{printed}");
     // the control: a variable not marked secret shows its value
     let plain = &report[4];
     assert_eq!(plain.value(), Some("80a"));
