@@ -66,7 +66,10 @@ pub enum Severity {
 /// ```rust
 /// use envstruct::prelude::*;
 ///
-/// #[derive(Debug)] struct Deprecated { var: String }
+/// #[derive(Debug)]
+/// struct Deprecated {
+///     var: String,
+/// }
 /// impl std::fmt::Display for Deprecated {
 ///     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 ///         write!(f, "`{}` is deprecated", self.var)
@@ -74,26 +77,45 @@ pub enum Severity {
 /// }
 /// impl std::error::Error for Deprecated {}
 /// impl Issue for Deprecated {
-///     fn var(&self) -> &str { &self.var }
-///     fn code(&self) -> &str { "deprecated" }
-///     fn severity(&self) -> Severity { Severity::Warning }
+///     fn var(&self) -> &str {
+///         &self.var
+///     }
+///     fn code(&self) -> &str {
+///         "deprecated"
+///     }
+///     fn severity(&self) -> Severity {
+///         Severity::Warning
+///     }
 /// }
 /// fn refine_config(config: &Config, ctx: &mut RefineCtx<'_>) {
-///     if config.timeout != 0 {
-///         ctx.push(Deprecated { var: ctx.var("timeout").unwrap() });
+///     if config.timeout.is_some() {
+///         ctx.push(Deprecated {
+///             var: ctx.var("timeout").unwrap(),
+///         });
 ///     }
 /// }
 /// #[derive(EnvStruct, Debug)]
 /// #[env(refine = refine_config)]
 /// struct Config {
-///     #[env(default = 0)]
-///     timeout: u32,
+///     timeout: Option<u32>, // deprecated: set means a warning
 /// }
 /// let (config, issues) = Config::safe_parse(&EnvVars::from([("APP_TIMEOUT", "5")]), "APP");
 /// assert!(config.is_some()); // a warning does not fail the parse
 /// assert_eq!(issues.len(), 1);
-/// assert_eq!((issues[0].var(), issues[0].code(), issues[0].severity(), issues[0].to_string()),
-///     ("APP_TIMEOUT", "deprecated", Severity::Warning, "`APP_TIMEOUT` is deprecated".to_owned()));
+/// assert_eq!(
+///     (
+///         issues[0].var(),
+///         issues[0].code(),
+///         issues[0].severity(),
+///         issues[0].to_string()
+///     ),
+///     (
+///         "APP_TIMEOUT",
+///         "deprecated",
+///         Severity::Warning,
+///         "`APP_TIMEOUT` is deprecated".to_owned()
+///     )
+/// );
 /// ```
 pub trait Issue: std::error::Error + Send + Sync + 'static {
     /// The full name of the variable the issue is about.
@@ -210,8 +232,7 @@ impl BasicCode {
 /// ```rust
 /// use envstruct::prelude::*;
 ///
-/// let issue = BasicIssue::new("APP_PORT", BasicCode::Rejected, Severity::Error)
-///     .with_value("0");
+/// let issue = BasicIssue::new("APP_PORT", BasicCode::Rejected, Severity::Error).with_value("0");
 /// assert_eq!(issue.var(), "APP_PORT");
 /// assert_eq!(issue.code(), "rejected");
 /// assert_eq!(issue.severity(), Severity::Error);
@@ -492,7 +513,7 @@ impl Issue for Hidden {
 /// ```rust
 /// use envstruct::prelude::*;
 ///
-/// #[derive(EnvStruct, Debug, Default)]
+/// #[derive(EnvStruct, Debug)]
 /// struct Mail {
 ///     #[env(gate)]
 ///     enabled: bool,
@@ -506,12 +527,19 @@ impl Issue for Hidden {
 ///
 /// let vars = EnvVars::from([("APP_MAIL_ENABLED", "false"), ("APP_MAIL_PORT", "smtp")]);
 /// let (config, issues) = Config::safe_parse(&vars, "APP");
-/// assert_eq!(config.expect("the off section is still built").mail.port, 25);
+/// assert_eq!(
+///     config.expect("the off section is still built").mail.port,
+///     25
+/// );
 /// assert_eq!(issues.len(), 1);
-/// assert_eq!((issues[0].var(), issues[0].code(), issues[0].severity()),
-///     ("APP_MAIL_PORT", "invalid", Severity::Warning));
-/// assert_eq!(issues[0].to_string(),
-///     "`APP_MAIL_PORT` is ignored while `APP_MAIL_ENABLED` turns its section off");
+/// assert_eq!(
+///     (issues[0].var(), issues[0].code(), issues[0].severity()),
+///     ("APP_MAIL_PORT", "invalid", Severity::Warning)
+/// );
+/// assert_eq!(
+///     issues[0].to_string(),
+///     "`APP_MAIL_PORT` is ignored while `APP_MAIL_ENABLED` turns its section off"
+/// );
 /// assert!(std::error::Error::source(&*issues[0]).is_some()); // the original error
 /// ```
 #[derive(Debug)]
@@ -575,7 +603,7 @@ impl Issue for Softened {
 /// ```rust
 /// use envstruct::prelude::*;
 ///
-/// #[derive(EnvStruct, Debug, Default)]
+/// #[derive(EnvStruct, Debug)]
 /// struct Ftps {
 ///     #[env(flatten, gate)] // APP_FTPS is the switch of the section
 ///     pin: Option<bool>,
@@ -589,7 +617,10 @@ impl Issue for Softened {
 /// // unset is on: the missing `port` is an error
 /// let (config, issues) = Config::safe_parse(&EnvVars::from([("OTHER", "1")]), "APP");
 /// assert!(config.is_none());
-/// assert_eq!((issues[0].var(), issues[0].code()), ("APP_FTPS_PORT", "missing"));
+/// assert_eq!(
+///     (issues[0].var(), issues[0].code()),
+///     ("APP_FTPS_PORT", "missing")
+/// );
 ///
 /// // the section off: its unset variables are not reported
 /// let (config, issues) = Config::safe_parse(&EnvVars::from([("APP_FTPS", "false")]), "APP");
@@ -639,10 +670,9 @@ impl<T: Gate> Gate for Option<T> {
 ///     port: u16,
 /// }
 ///
-/// // a sink serves one parse: use a new one for each parse
 /// let mut sink = IssueSink::new();
 /// let vars = EnvVars::from([("APP_PORT", "http")]);
-/// let value = Config::collect_from_env_vars(&vars, "APP", None, &mut sink);
+/// let value = Config::collect_from_env_vars(&vars, "APP", None /* no default */, &mut sink);
 /// assert!(value.is_none());
 /// assert_eq!(sink.issues().len(), 1);
 ///
@@ -921,7 +951,10 @@ impl IssueSink {
 ///
 /// fn refine_tls(tls: &Tls, ctx: &mut RefineCtx<'_>) {
 ///     if !tls.enabled && !tls.cert.is_empty() {
-///         ctx.push(BasicIssue::ignored(ctx.var("cert").unwrap(), ctx.var("enabled").unwrap()));
+///         ctx.push(BasicIssue::ignored(
+///             ctx.var("cert").unwrap(),
+///             ctx.var("enabled").unwrap(),
+///         ));
 ///     }
 /// }
 ///
@@ -938,8 +971,10 @@ impl IssueSink {
 /// let (tls, issues) = Tls::safe_parse(&vars, "APP");
 /// assert!(tls.is_some()); // a warning does not fail the parse
 /// assert_eq!(issues.len(), 1);
-/// assert_eq!((issues[0].var(), issues[0].code(), issues[0].severity()),
-///     ("APP_CERT", "ignored", Severity::Warning));
+/// assert_eq!(
+///     (issues[0].var(), issues[0].code(), issues[0].severity()),
+///     ("APP_CERT", "ignored", Severity::Warning)
+/// );
 /// ```
 pub struct RefineCtx<'a> {
     prefix: &'a str,
@@ -989,31 +1024,34 @@ impl<'a> RefineCtx<'a> {
     /// use envstruct::prelude::*;
     ///
     /// fn refine_config(config: &Config, ctx: &mut RefineCtx<'_>) {
-    ///     assert_eq!(ctx.prefix(), "APP");
-    ///     assert_eq!(ctx.var("domain"), Some("APP_HOST".into())); // #[env(name = "host")]
-    ///     assert_eq!(ctx.var("s3.port"), Some("APP_S3_PORT".into())); // a dotted path
-    ///     assert_eq!(ctx.var("s3"), Some("APP_S3".into())); // the prefix of a nested struct
-    ///     assert_eq!(ctx.var("nope"), None); // no such field: a mistake in the code
-    ///     let var = ctx.var("s3.port").unwrap();
-    ///     ctx.push(BasicIssue::new(var, BasicCode::Rejected, Severity::Warning));
+    ///     // `ctx.var("s3")` is `APP_S3`, the prefix of the nested struct; `ctx.var("nope")` is
+    ///     // `None`: no such field, a mistake in the code
+    ///     if config.domain.is_none() && config.s3.port.is_some() {
+    ///         ctx.push(BasicIssue::ignored(
+    ///             ctx.var("s3.port").expect("Config has s3.port"), // a dotted path
+    ///             ctx.var("domain").expect("Config has domain"),   // renamed to `host`
+    ///         ));
+    ///     }
     /// }
     ///
     /// #[derive(EnvStruct, Debug)]
     /// struct S3 {
-    ///     port: u16,
+    ///     port: Option<u16>,
     /// }
     /// #[derive(EnvStruct, Debug)]
     /// #[env(refine = refine_config)]
     /// struct Config {
     ///     #[env(name = "host")]
-    ///     domain: String,
+    ///     domain: Option<String>,
     ///     s3: S3,
     /// }
     ///
-    /// let vars = EnvVars::from([("APP_HOST", "db"), ("APP_S3_PORT", "9000")]);
-    /// let (config, issues) = Config::safe_parse(&vars, "APP");
-    /// assert!(config.is_some()); // the check ran, and every assertion inside it held
-    /// assert_eq!((issues[0].var(), issues[0].code()), ("APP_S3_PORT", "rejected"));
+    /// let vars = EnvVars::from([("APP_S3_PORT", "9000")]);
+    /// let (_, issues) = Config::safe_parse(&vars, "APP");
+    /// assert_eq!(
+    ///     issues[0].to_string(),
+    ///     "`APP_S3_PORT` has no effect while `APP_HOST` is not set"
+    /// );
     /// ```
     pub fn var(&self, field: &str) -> Option<String> {
         (self.env_var)(self.prefix, field)
@@ -1025,20 +1063,26 @@ impl<'a> RefineCtx<'a> {
     ///
     /// # Examples
     ///
-    /// A check that rejects a whole section: its error is softened while the section is off.
+    /// A check that rejects the section as a whole, without looking at its switch: its error is
+    /// softened while the section is off.
     ///
     /// ```rust
     /// use envstruct::prelude::*;
+    ///
     /// fn refine_config(config: &Config, ctx: &mut RefineCtx<'_>) {
     ///     if config.mail.host == "localhost" {
-    ///         ctx.push(BasicIssue::new(ctx.var("mail").unwrap(), BasicCode::Rejected, Severity::Error));
+    ///         ctx.push(BasicIssue::new(
+    ///             ctx.var("mail").expect("Config has mail"),
+    ///             BasicCode::Rejected,
+    ///             Severity::Error,
+    ///         ));
     ///     }
     /// }
-    /// #[derive(EnvStruct, Debug, Default)]
+    ///
+    /// #[derive(EnvStruct, Debug)]
     /// struct Mail {
     ///     #[env(gate)]
     ///     enabled: bool,
-    ///     #[env(default = "localhost")]
     ///     host: String,
     /// }
     /// #[derive(EnvStruct, Debug)]
@@ -1046,18 +1090,27 @@ impl<'a> RefineCtx<'a> {
     /// struct Config {
     ///     mail: Mail,
     /// }
+    ///
     /// // the section is off: the error about `APP_MAIL` becomes a warning
-    /// let vars = EnvVars::from([("APP_MAIL_ENABLED", "false")]);
+    /// let vars = EnvVars::from([
+    ///     ("APP_MAIL_ENABLED", "false"),
+    ///     ("APP_MAIL_HOST", "localhost"),
+    /// ]);
     /// let (config, issues) = Config::safe_parse(&vars, "APP");
     /// assert!(config.is_some());
-    /// assert_eq!((issues[0].var(), issues[0].code(), issues[0].severity()),
-    ///     ("APP_MAIL", "rejected", Severity::Warning));
+    /// assert_eq!(
+    ///     (issues[0].var(), issues[0].code(), issues[0].severity()),
+    ///     ("APP_MAIL", "rejected", Severity::Warning)
+    /// );
+    ///
     /// // the section is on: the same issue is an error
-    /// let vars = EnvVars::from([("APP_MAIL_ENABLED", "true")]);
+    /// let vars = EnvVars::from([("APP_MAIL_ENABLED", "true"), ("APP_MAIL_HOST", "localhost")]);
     /// let (config, issues) = Config::safe_parse(&vars, "APP");
     /// assert!(config.is_none());
-    /// assert_eq!((issues[0].var(), issues[0].code(), issues[0].severity()),
-    ///     ("APP_MAIL", "rejected", Severity::Error));
+    /// assert_eq!(
+    ///     (issues[0].var(), issues[0].code(), issues[0].severity()),
+    ///     ("APP_MAIL", "rejected", Severity::Error)
+    /// );
     /// ```
     pub fn push(&mut self, issue: impl Issue) {
         self.sink.push_refined(Box::new(issue));
@@ -1138,12 +1191,14 @@ pub trait EnvStructIssues: EnvParseNested {
     /// let vars = EnvVars::from([
     ///     ("APP_PORT", "80"),
     ///     ("APP_PROT", "81"), // a typo: no field reads it
-    ///     ("OTHER", "1"), // outside the namespace, so not listed
+    ///     ("OTHER", "1"),     // outside the namespace, so not listed
     /// ]);
     /// let unknown = Config::unknown_vars(&vars, "APP", "APP_").unwrap();
     /// assert_eq!(unknown.len(), 1);
-    /// assert_eq!((unknown[0].var(), unknown[0].code(), unknown[0].severity()),
-    ///     ("APP_PROT", "unknown", Severity::Warning));
+    /// assert_eq!(
+    ///     (unknown[0].var(), unknown[0].code(), unknown[0].severity()),
+    ///     ("APP_PROT", "unknown", Severity::Warning)
+    /// );
     /// ```
     fn unknown_vars(
         vars: &EnvVars,
