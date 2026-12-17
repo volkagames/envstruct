@@ -125,3 +125,42 @@ fn a_dotted_path_goes_through_a_wrapper() {
         Some("APP_FTPS_LISTEN")
     );
 }
+
+#[derive(EnvStruct, Debug)]
+struct Raw {
+    // `name` steps around the variable a raw identifier would read
+    #[env(name = "kind")]
+    r#type: u16,
+}
+
+#[test]
+fn a_raw_identifier_is_named_without_its_prefix() {
+    // catches: keying the field by `r#type`, as written, instead of the name Rust gives it
+    assert_eq!(Raw::env_var("APP", "type").as_deref(), Some("APP_KIND"));
+    assert_eq!(Raw::env_var("APP", "r#type"), None);
+}
+
+#[derive(EnvStruct, Debug)]
+struct Skipped(#[env(skip)] u8, #[env(name = "b")] u16);
+
+#[test]
+fn a_tuple_field_keeps_its_index_past_a_skipped_one() {
+    // catches: counting the index among the fields that are not skipped
+    assert_eq!(Skipped::env_var("APP", "1").as_deref(), Some("APP_B"));
+    assert_eq!(Skipped::env_var("APP", "0"), None);
+}
+
+#[derive(EnvStruct, Debug)]
+struct Mapped {
+    labels: EnvMap<String, u16>,
+}
+
+#[test]
+fn a_path_into_a_map_names_nothing() {
+    assert_eq!(
+        Mapped::env_var("APP", "labels").as_deref(),
+        Some("APP_LABELS")
+    );
+    // catches: the provided `EnvParseNested::env_var` concatenating the rest onto the prefix
+    assert_eq!(Mapped::env_var("APP", "labels.x"), None);
+}
