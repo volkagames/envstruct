@@ -34,6 +34,11 @@ impl<K, V> std::ops::DerefMut for EnvMap<K, V> {
     }
 }
 
+/// One entry as `read_entries` builds it: the variable it came from beside its parsed key and
+/// value, or the error that stopped it. The name is kept because a key two variables give is
+/// reported by both of their names.
+type ReadEntry<K, V> = (String, Result<(K, V), EnvStructError>);
+
 impl<K, V> EnvMap<K, V>
 where
     K: FromStr + std::hash::Hash + std::cmp::Eq,
@@ -72,15 +77,71 @@ where
             })
             .collect();
         names.sort_by(|(a, _), (b, _)| a.cmp(b));
-        names
+        // the variable kept beside its entry, since a key two variables give is reported by both
+        // of their names
+        let mut entries: Vec<ReadEntry<K, V>> = names
             .into_iter()
-            .map(|(_, entry)| {
-                let (k, key) = entry?;
-                let key =
-                    K::from_str(&key).map_err(|_| EnvStructError::InvalidKeyFormat(k.clone()))?;
-                Ok((key, V::parse_from_env_vars(vars, k, default)?))
+            .map(|(name, entry)| match entry {
+                Ok((var_name, key)) => (name, Self::parse_entry(vars, &var_name, key, default)),
+                Err(err) => (name, Err(err)),
             })
-            .collect()
+            .collect();
+        mark_duplicate_keys(&mut entries);
+        entries.into_iter().map(|(_, entry)| entry).collect()
+    }
+
+    /// One entry of the map: its key and its value, both read from the variable `var_name`.
+    fn parse_entry(
+        vars: &EnvVars,
+        var_name: &str,
+        key: String,
+        default: Option<&str>,
+    ) -> Result<(K, V), EnvStructError> {
+        let key =
+            K::from_str(&key).map_err(|_| EnvStructError::InvalidKeyFormat(var_name.to_owned()))?;
+        let value = V::parse_from_env_vars(vars, var_name, default)?;
+        Ok((key, value))
+    }
+}
+
+/// Makes every entry whose key an earlier entry already gives an
+/// [`EnvStructError::DuplicateKey`] naming both variables: the map would keep one value and lose
+/// the other. `entries` are in name order, so the earlier variable found is the earliest one.
+///
+/// `K` has nothing but `Eq` to compare by, so each key is met with the keys before it: the
+/// variables under one prefix are a handful, not thousands.
+fn mark_duplicate_keys<K, V>(entries: &mut [ReadEntry<K, V>])
+where
+    K: std::cmp::Eq,
+{
+    let duplicates: Vec<Option<EnvStructError>> = entries
+        .iter()
+        .enumerate()
+        .map(|(index, (name, entry))| {
+            let Ok((key, _value)) = entry else {
+                return None;
+            };
+            let first = entries
+                .iter()
+                .take(index)
+                .find_map(|(earlier_name, earlier_entry)| {
+                    let Ok((earlier_key, _value)) = earlier_entry else {
+                        return None;
+                    };
+                    (earlier_key == key).then(|| earlier_name.clone())
+                });
+            first.map(|first| EnvStructError::DuplicateKey {
+                var_name: name.clone(),
+                first,
+            })
+        })
+        .collect();
+    // the replacements are computed first, so a third variable naming the same key still names
+    // the earliest one
+    for ((_, entry), duplicate) in entries.iter_mut().zip(duplicates) {
+        if let Some(err) = duplicate {
+            *entry = Err(err);
+        }
     }
 }
 

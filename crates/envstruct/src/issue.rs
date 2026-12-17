@@ -23,6 +23,7 @@ use crate::*;
 
 /// How much an issue weighs: an error fails the parse, a warning only reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Severity {
     /// The configuration cannot be used.
     Error,
@@ -64,17 +65,25 @@ pub fn has_errors(issues: &[Box<dyn Issue>]) -> bool {
 
 /// The kinds of [`BasicIssue`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum BasicCode {
     /// A variable with no default is not set.
     Missing,
     /// A variable's value does not parse.
     Invalid,
+    /// A value that parsed, but that a check, such as a `refine`, refuses.
+    Rejected,
     /// A field's default does not parse: a fault of the program, never softened.
     InvalidDefault,
     /// A variable's value is not valid unicode.
     NotUnicode,
     /// A map's key does not parse.
     InvalidKey,
+    /// A map's variable gives the same key as an earlier one, named here.
+    DuplicateKey {
+        /// The earlier variable that gives this key.
+        first: String,
+    },
     /// A variable under the configuration's namespace that no field reads.
     Unknown,
     /// A variable that has no effect without another one, named here.
@@ -90,9 +99,11 @@ impl BasicCode {
         match self {
             BasicCode::Missing => "missing",
             BasicCode::Invalid => "invalid",
+            BasicCode::Rejected => "rejected",
             BasicCode::InvalidDefault => "invalid_default",
             BasicCode::NotUnicode => "not_unicode",
             BasicCode::InvalidKey => "invalid_key",
+            BasicCode::DuplicateKey { .. } => "duplicate_key",
             BasicCode::Unknown => "unknown",
             BasicCode::Ignored { .. } => "ignored",
         }
@@ -160,12 +171,19 @@ impl std::fmt::Display for BasicIssue {
                 Some(value) => write!(f, "`{var}`: value `{value}` does not parse"),
                 None => write!(f, "`{var}` does not parse"),
             },
+            BasicCode::Rejected => match &self.value {
+                Some(value) => write!(f, "`{var}`: value `{value}` is rejected"),
+                None => write!(f, "`{var}` is rejected"),
+            },
             BasicCode::InvalidDefault => match &self.value {
                 Some(value) => write!(f, "`{var}`: default `{value}` does not parse"),
                 None => write!(f, "the default of `{var}` does not parse"),
             },
             BasicCode::NotUnicode => write!(f, "`{var}` is not valid unicode"),
             BasicCode::InvalidKey => write!(f, "`{var}` is not a valid key"),
+            BasicCode::DuplicateKey { first } => {
+                write!(f, "`{var}` gives the same key as `{first}`")
+            }
             BasicCode::Unknown => write!(f, "`{var}` is read by no setting"),
             BasicCode::Ignored { without } => {
                 write!(f, "`{var}` has no effect while `{without}` is not set")
@@ -228,6 +246,9 @@ impl From<EnvStructError> for BasicIssue {
             EnvStructError::InvalidVarFormat(var_name) => {
                 Self::new(var_name, BasicCode::NotUnicode, Severity::Error)
             }
+            EnvStructError::DuplicateKey { var_name, first } => {
+                Self::new(var_name, BasicCode::DuplicateKey { first }, Severity::Error)
+            }
         }
     }
 }
@@ -271,6 +292,15 @@ impl std::fmt::Display for Hidden {
             write!(f, "`{var}`: default `{SECRET_VALUE}` does not parse")
         } else if code == BasicCode::InvalidDefault.as_str() {
             write!(f, "the default of `{var}` does not parse")
+        } else if code == BasicCode::Rejected.as_str() && self.had_value {
+            write!(f, "`{var}`: value `{SECRET_VALUE}` is rejected")
+        } else if code == BasicCode::Rejected.as_str() {
+            write!(f, "`{var}` is rejected")
+        } else if code == "duplicate_key" {
+            // the word of `BasicCode::DuplicateKey`, which holds the other variable's name and so
+            // has no value to ask for it; a `Hidden` issue keeps only the code, so its text cannot
+            // name the earlier variable and stays generic
+            write!(f, "`{var}` gives the same key as another variable")
         } else if code == BasicCode::NotUnicode.as_str() {
             write!(f, "`{var}` is not valid unicode")
         } else {

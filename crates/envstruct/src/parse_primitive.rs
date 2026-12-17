@@ -345,19 +345,16 @@ where
     V: EnvParsePrimitive,
 {
     fn parse(val: &str) -> Result<Self, BoxError> {
-        let v = val
-            .split(';')
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .map(|s| match s.split_once('=') {
-                Some((key, value)) => Ok((K::parse(key)?, V::parse(value)?)),
+        let mut map = HashMap::new();
+        for entry in entries_of(val) {
+            let (key, value) = parse_map_entry(entry)?;
+            let previous = map.insert(key, value);
+            if previous.is_some() {
                 // the error shows the whole value, so the entry is not repeated here
-                None => Err(BoxError::from(
-                    "an entry has no `=` between its key and value",
-                )),
-            })
-            .collect::<Result<HashMap<_, _>, _>>()?;
-        Ok(v)
+                return Err(BoxError::from("two entries have the same key"));
+            }
+        }
+        Ok(map)
     }
 }
 
@@ -367,20 +364,39 @@ where
     V: EnvParsePrimitive,
 {
     fn parse(val: &str) -> Result<Self, BoxError> {
-        let v = val
-            .split(';')
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .map(|s| match s.split_once('=') {
-                Some((key, value)) => Ok((K::parse(key)?, V::parse(value)?)),
+        let mut map = BTreeMap::new();
+        for entry in entries_of(val) {
+            let (key, value) = parse_map_entry(entry)?;
+            let previous = map.insert(key, value);
+            if previous.is_some() {
                 // the error shows the whole value, so the entry is not repeated here
-                None => Err(BoxError::from(
-                    "an entry has no `=` between its key and value",
-                )),
-            })
-            .collect::<Result<BTreeMap<_, _>, _>>()?;
-        Ok(v)
+                return Err(BoxError::from("two entries have the same key"));
+            }
+        }
+        Ok(map)
     }
+}
+
+/// The entries of a list map: the text between two `;`, empty ones dropped.
+fn entries_of(val: &str) -> impl Iterator<Item = &str> {
+    val.split(';').map(|s| s.trim()).filter(|s| !s.is_empty())
+}
+
+/// The key and the value of one `k=v` entry of a list map.
+fn parse_map_entry<K, V>(entry: &str) -> Result<(K, V), BoxError>
+where
+    K: EnvParsePrimitive,
+    V: EnvParsePrimitive,
+{
+    let Some((key, value)) = entry.split_once('=') else {
+        // the error shows the whole value, so the entry is not repeated here
+        return Err(BoxError::from(
+            "an entry has no `=` between its key and value",
+        ));
+    };
+    let key = K::parse(key)?;
+    let value = V::parse(value)?;
+    Ok((key, value))
 }
 
 impl<V> EnvParsePrimitive for HashSet<V>

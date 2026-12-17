@@ -1109,3 +1109,15 @@ fn an_error_about_the_root_prefix_a_field_on_reads_under_stays_an_error() {
         vec![issue("", "invalid", Severity::Error)]
     );
 }
+
+// catches: `BasicCode::Rejected` falling into another code's text
+#[test]
+fn a_rejected_value_reads_as_refused_not_unparsed() {
+    let issue = BasicIssue::new("APP_X", BasicCode::Rejected, Severity::Error).with_value("7");
+    assert_eq!(issue.code(), "rejected");
+    assert_eq!(issue.to_string(), "`APP_X`: value `7` is rejected");
+
+    let issue = BasicIssue::new("APP_X", BasicCode::Rejected, Severity::Error);
+    assert_eq!(issue.code(), "rejected");
+    assert_eq!(issue.to_string(), "`APP_X` is rejected");
+}

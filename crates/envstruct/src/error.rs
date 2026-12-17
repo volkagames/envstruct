@@ -7,6 +7,7 @@ const CAPTION: &str = "Configuration from environment variables failed";
 
 /// Represents errors that can occur while processing environment variables.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum EnvStructError {
     /// Error that occurs when an environment variable cannot be parsed.
     ///
@@ -52,6 +53,13 @@ pub enum EnvStructError {
     /// printed as text.
     #[error("{CAPTION}. Environment variable `{0}` is not valid unicode")]
     InvalidVarFormat(String),
+
+    /// Two variables of a map give the same key, as `APP_PORTS_1` and `APP_PORTS_01` do for a
+    /// number key: one of the values would be lost.
+    ///
+    /// `var_name` is the later variable in name order, `first` the earlier one.
+    #[error("{CAPTION}. `{var_name}` gives the same key as `{first}`")]
+    DuplicateKey { var_name: String, first: String },
 }
 
 /// Stands for the value of a `#[env(secret)]` variable wherever the value would be shown: an
