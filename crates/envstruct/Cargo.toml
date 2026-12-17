@@ -19,16 +19,7 @@ all-features = true
 [features]
 bytesize = ["dep:bytesize"]
 chrono = ["dep:chrono"]
-default = [
-    "bytesize",
-    "chrono",
-    "humantime",
-    "regex",
-    "serde_json",
-    "url",
-    "env_uppercase",
-]
-env_uppercase = []
+default = ["bytesize", "chrono", "humantime", "regex", "serde_json", "url"]
 humantime = ["dep:humantime"]
 jiff = ["dep:jiff"]
 regex = ["dep:regex"]

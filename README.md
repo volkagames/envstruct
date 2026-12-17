@@ -193,6 +193,7 @@ Inside a marked field every issue keeps only its variable, code and severity, an
 - `refine` (on the struct): A check across fields for `safe_parse`; see "Collecting every issue".
 - `secret`: The field's variables hold secrets: their values are shown nowhere; see "Secret variables".
 - `with`: Custom parser for a field; see "A parser of your own".
+- `from_str`: Reads the field through its `std::str::FromStr`, for a type the crate does not parse itself (`SocketAddr`, a type of another crate). Not for an `Option`; write a parser of your own for that.
 
 ## A parser of your own
 

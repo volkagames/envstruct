@@ -359,8 +359,6 @@ impl<T: EnvParseNested> EnvParseNested for Option<T> {
 /// ```
 pub fn concat_env_name(lhs: impl AsRef<str>, rhs: impl AsRef<str>) -> String {
     let (lhs, rhs) = (lhs.as_ref().to_uppercase(), rhs.as_ref().to_uppercase());
-    #[cfg(feature = "env_uppercase")]
-    let (lhs, rhs) = (lhs.to_uppercase(), rhs.to_uppercase());
     match (lhs.is_empty(), rhs.is_empty()) {
         (false, true) => lhs.to_string(),
         (true, false) => rhs.to_string(),

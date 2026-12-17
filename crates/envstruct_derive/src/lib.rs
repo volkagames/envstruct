@@ -27,9 +27,41 @@ use syn::spanned::Spanned;
 pub fn derive(input: TokenStream) -> TokenStream {
     let derive_input = syn::parse_macro_input!(input as syn::DeriveInput);
     match EnvStructInputReceiver::from_derive_input(&derive_input) {
-        Ok(receiver) => quote!(#receiver).into(),
+        Ok(mut receiver) => {
+            let errors = expand_from_str(&mut receiver);
+            quote! { #errors #receiver }.into()
+        }
         Err(err) => err.write_errors().into(),
     }
+}
+
+/// Folds `#[env(from_str)]` into the field's `with` as `::envstruct::WithFromStr::<FieldType>`, so
+/// every place the derive reads a parser sees one expression. A field naming both parsers is an
+/// error at the field; its own tokens still expand, the `compile_error` alone fails the build.
+fn expand_from_str(receiver: &mut EnvStructInputReceiver) -> proc_macro2::TokenStream {
+    let mut errors = proc_macro2::TokenStream::new();
+    if let ast::Data::Struct(fields) = &mut receiver.data {
+        for field in fields.fields.iter_mut() {
+            if !field.from_str {
+                continue;
+            }
+            let ty = &field.ty;
+            if field.with.is_some() {
+                let err = syn::Error::new_spanned(
+                    ty,
+                    "`from_str` and `with` both name the field's parser: keep one",
+                );
+                let tokens = err.to_compile_error();
+                errors.extend(tokens);
+            } else {
+                let span = ty.span();
+                field.with = Some(syn::parse_quote_spanned! { span =>
+                    ::envstruct::WithFromStr::<#ty>
+                });
+            }
+        }
+    }
+    errors
 }
 
 /// Receiver for the `EnvStruct` derive input.
@@ -52,6 +84,10 @@ struct EnvStructFieldReceiver {
     ty: syn::Type,
     name: Option<String>,
     default: Option<DefaultAttr>,
+    /// Reads the field through its own `std::str::FromStr`, as if it were written
+    /// `with = ::envstruct::WithFromStr::<FieldType>`; together with `with`, a compile error.
+    #[darling(default)]
+    from_str: bool,
     with: Option<syn::Expr>,
     #[darling(default)]
     flatten: bool,
@@ -247,7 +283,18 @@ impl ToTokens for EnvStructInputReceiver {
             }
         };
 
-        tokens.extend(impl_block);
+        // The generated code calls trait functions on the field types (`u16::parse_from_env_vars`),
+        // which resolve only with the traits in scope. A user who imports just the derive has the
+        // prelude nowhere, so the impl shares a block with the trait imports; `as _` binds no name,
+        // shadowing nothing of the user's. `EnvParseNested` is in scope inside its own impl
+        // already; it is imported too, so the block does not lean on that rule.
+        tokens.extend(quote! {
+            const _: () = {
+                use ::envstruct::{EnvParseNested as _, EnvParsePrimitive as _};
+
+                #impl_block
+            };
+        });
     }
 }
 

@@ -1,0 +1,5 @@
+error: `from_str` and `with` both name the field's parser: keep one
+ --> tests/compiletest/from_str_with.rs:7:12
+  |
+7 |     level: u8,
+  |            ^^
