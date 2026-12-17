@@ -86,11 +86,11 @@ fn main() -> Result<(), envstruct::Report> {
 }
 ```
 
-`Db::from_vars("", ...)` reads the names without a prefix. To reuse one set across calls, build an `EnvVars` and call `Db::parse("MY_APP_DB", &vars)`. The `Debug` of an `EnvVars` shows the names of its variables, never their values.
+`Db::from_vars("", ...)` reads the names without a prefix. To reuse one set across calls, build an `EnvVars` and call `Db::parse("MY_APP_DB", &vars)`. The `Debug` of a fixed set shows the names of its variables, never their values.
 
 ## Prefixes and variable names
 
-A field reads the variable named by the prefix and the field's name, joined by `_` and uppercased. `from_vars` and `parse` take the same prefix as `from_env` and read the same names.
+A field reads the variable named by the prefix and the field's name, joined by `_` and uppercased. `from_vars`, `parse`, `usage` and `unknown_vars` take the same prefix as `from_env` and use the same names. Pass the prefix without a trailing `_` (`"APP"`): a trailing `_` is kept, which gives `APP__PORT`, on purpose for an application that uses `__` as its namespace separator.
 
 | Call and field | Reads | Why |
 |---|---|---|
@@ -209,7 +209,7 @@ assert_eq!(report[0].value(), Some("http"));
 assert_eq!(report[1].code().as_str(), "rejected");
 ```
 
-A report prints one line per issue: `error:` or `warning:`, the issue's text, then `: ` and the parser's own error when there is one. There is no caption, and an empty report prints nothing. Its `Debug` writes the same lines, so `fn main() -> Result<(), envstruct::Report>` prints them after Rust's `Error: `; `{:#?}` lists the issues as structs. A `Report` is a `std::error::Error` that is `Send + Sync`, so `?` turns it into an `anyhow::Error` or a `Box<dyn Error>`. It reads as a slice of issues (`len`, `iter`, `report[0]`), and `has_errors`, `errors()` and `warnings()` split it by severity.
+A report prints one line per issue: `error:` or `warning:`, the issue's text, then `: ` and the parser's own error when there is one, then, for a softened issue, the note naming its switch. There is no caption, and an empty report prints nothing. Its `Debug` writes the same lines, so `fn main() -> Result<(), envstruct::Report>` prints them after Rust's `Error: `; `{:#?}` lists the issues as structs. A `Report` is a `std::error::Error` that is `Send + Sync`, so `?` turns it into an `anyhow::Error` or a `Box<dyn Error>`. It reads as a slice of issues (`len`, `iter`, `report[0]`), and `has_errors`, `errors()` and `warnings()` split it by severity.
 
 An issue names its variable (`var()`), a `code()`, a `severity()`, the `value()` it is about, an optional `message()` and, when a switch softened it, that switch (`gate()`). Its `std::error::Error::source` is the parser's own error, which may quote the value too. A program matches on the `Code`; `code().as_str()` gives its stable word:
 
@@ -223,12 +223,12 @@ An issue names its variable (`var()`), a `code()`, a `severity()`, the `value()`
 | `InvalidKey` | `invalid_key` | error | gives a map key that does not parse |
 | `DuplicateKey { first }` | `duplicate_key` | error | gives the same map key as `first` |
 | `Unknown` | `unknown` | warning | is under the namespace, and no field reads it (`unknown_vars`) |
-| `Ignored { without }` | `ignored` | warning | has no effect while `without` is not set |
+| `Ignored { without }` | `ignored` | warning | has no effect while `without` is not set: an application records it with `Issue::ignored(var, without)` |
 | `Custom(word)` | the word | as recorded | an issue of the application's own |
 
 `Code` and `Severity` are `#[non_exhaustive]`: a `match` on them needs a `_` arm.
 
-An application records issues of its own from a `refine` with `RefineCtx::push`: `Issue::error(var, code)` or `Issue::warning(var, code)`, with a `Code` of the library's or `Code::Custom("deprecated".into())`, and `with_value`, `with_message` and `with_source` to fill it. A message follows the code's text; with a `Custom` code it replaces the word.
+An application records issues of its own from a `refine` with `RefineCtx::push`: `Issue::error(var, code)`, `Issue::warning(var, code)` or `Issue::ignored(var, without)`, with a `Code` of the library's or `Code::Custom("deprecated".into())`, and `with_value`, `with_message` and `with_source` to fill it. A message follows the code's text; with a `Custom` code it replaces the word.
 
 - `#[env(gate)]` marks a switch (`bool`, or `Option<bool>` where unset is on). While it is off nothing reads the section, so what is recorded while the section is parsed is switched off:
 
@@ -244,7 +244,7 @@ An application records issues of its own from a `refine` with `RefineCtx::push`:
   An error the check records about a variable that only sections switched off read becomes a warning; one about a variable a field still on reads stays an error. The same holds for the prefix `ctx.var` gives for a map or a nested struct: the error becomes a warning when every name under the prefix is switched off. The switch of a section off counts as off for an error about the section's prefix, so a check that rejects the section as a whole (`ctx.var("mail")`) reports a warning while the section is off; an error about the switch's own variable (`ctx.var("mail.enabled")`) stays an error, and so does one about the prefix of a section whose switch is flattened, since that prefix is the switch's variable.
 
   `ctx.var` takes a field, a dotted path for a field of a nested struct (`"ftps.port"`), and gives the variable it reads (for a nested struct or a map, the prefix it reads under), or `None` for a name the struct does not have: a mistake in the code, which `expect` turns into a panic the check's first run shows.
-- `Config::unknown_vars("MY_APP", &vars, "MY_APP_")` lists, as `unknown` warnings, the variables under a namespace that no field reads, such as a typo.
+- `Config::unknown_vars("MY_APP", &vars, "MY_APP_")` lists, as `unknown` warnings, the variables under a namespace that no field reads, such as a typo. The namespace matches the start of a name, so it is given with its `_`: without it, `MY_APPLE_X` would be listed too.
 
 ## Empty values
 
@@ -303,7 +303,7 @@ Inside a marked field every issue keeps only its variable, code, severity and sw
 ## Macro Attributes
 
 - `name`: Name of the environment variable for a field. Without it a field reads its own name, a raw identifier (`r#type`) without its `r#`; see "Prefixes and variable names".
-- `default`: Default value if the environment variable doesn't exist.
+- `default`: Default value if the environment variable is unset or empty.
 - `flatten`: Ignore the field name when collecting the full name of an environment variable.
 - `skip`: The field reads no variable and takes `Default::default()`.
 - `gate`: The field switches its struct off; see "Issues and the report".
@@ -314,7 +314,7 @@ Inside a marked field every issue keeps only its variable, code, severity and sw
 
 ## A parser of your own
 
-A type named in `#[env(with = Type)]` parses its field itself: it provides two associated functions, `parse_from_env_vars(vars: &EnvVars, var_name: impl AsRef<str>, default: Option<&str>) -> Result<Field, Issue>` and `get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Vec<EnvEntry>`. The field keeps its own type. Every parse calls `parse_from_env_vars`, and records the issue it returns; the usage table and `unknown_vars` take the field's variables from `get_env_entries`, so it lists every name the parser reads.
+A type named in `#[env(with = Type)]` parses its field itself: it provides two associated functions, `parse_from_env_vars(vars: &EnvVars, var_name: impl AsRef<str>, default: Option<&str>) -> Result<Field, Issue>` and `get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Vec<EnvEntry>`. The field keeps its own type. Every parse calls `parse_from_env_vars`, and records the issue it returns as an error, whatever its severity, since the field then has no value; the usage table and `unknown_vars` take the field's variables from `get_env_entries`, so it lists every name the parser reads.
 
 `read_var(vars, var_name, default, parse)` does the reading the library's own types do: an empty value counts as unset, the default is parsed in its place, and a failure is the issue of the matching code (`missing`, `invalid`, `invalid_default`, `not_unicode`) with the value and the parser's error. A parser builds on it and adds checks of its own:
 

@@ -1,10 +1,18 @@
 //! Every issue of one parse: `parse` reads every field instead of stopping at the
 //! first failure, and `Config::unknown_vars` lists the variables no
 //! field reads, e.g. a typo like `APP_PROT`. The program exits with 1 while an error
-//! stands, else it prints the config. Run it with variables of your own, e.g.
-//! `APP_PORT=http APP_MAIL_ENABLED=true APP_MAIL_HOST=localhost APP_PROT=1 cargo run -p envstruct
-//! --example issues` (an invalid port, a rejected host, a typo), or with the mail off, where its
-//! errors are warnings: `APP_PORT=8080 APP_MAIL_PORT=x cargo run -p envstruct --example issues`.
+//! stands, else it prints the config. Run it with variables of your own: an invalid port, a
+//! rejected host and a typo,
+//!
+//! ```text
+//! APP_PORT=http APP_MAIL_ENABLED=true APP_MAIL_HOST=localhost APP_PROT=1 cargo run -p envstruct --example issues
+//! ```
+//!
+//! or with the mail off, where its errors are warnings,
+//!
+//! ```text
+//! APP_PORT=8080 APP_MAIL_PORT=x cargo run -p envstruct --example issues
+//! ```
 
 use envstruct::prelude::*;
 
@@ -50,9 +58,12 @@ fn main() {
     // The variables under `APP_` that no field of `Config` reads, as `unknown` warnings.
     let unknown = Config::unknown_vars("APP", &vars, "APP_");
 
-    for issue in report.iter().chain(&unknown) {
-        // the text names the variable; the code is a stable word a program can match on
-        eprintln!("{:?} {}: {issue}", issue.severity(), issue.code());
+    // one line per issue, with the parser's own error; a program matches on `issue.code()`
+    let mut issues = report.into_issues();
+    issues.extend(unknown);
+    let report = Report::from(issues);
+    if !report.is_empty() {
+        eprintln!("{report}");
     }
 
     match config {

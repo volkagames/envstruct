@@ -5,7 +5,7 @@
 ### Breaking
 
 - One parse replaces the entry points of 2.0. Every parse reads every field and reports every issue it
-  finds, not only the first, and runs `#[env(gate)]` and `#[env(refine)]`. A failed parse returns a
+  finds, not only the first. A failed parse returns a
   `Report`: the `Issue`s of the parse, each naming its variable and a `Code`. Its text is the issues'
   own, one line each (``error: `APP_PORT`: value `http` does not parse: invalid digit found in
   string``), with no caption in front: code that matched on the old texts must change. The methods
@@ -25,8 +25,8 @@
   | `EnvStructError::ParseDefaultError { .. }` | `Code::InvalidDefault` (`invalid_default`) |
   | `EnvStructError::InvalidVarFormat(name)` | `Code::NotUnicode` (`not_unicode`) |
   | `EnvStructError::InvalidKeyFormat(key)` | `Code::InvalidKey` (`invalid_key`) |
-  | a `with` parser: `parse_from_env_vars(..) -> Result<Field, EnvStructError>` and `get_env_entries(..) -> Result<Vec<EnvEntry>, EnvStructError>` | `parse_from_env_vars(..) -> Result<Field, Issue>` and `get_env_entries(..) -> Vec<EnvEntry>` |
-  | `u64::parse_from_env_vars(vars, name, default)` in a parser of your own | `read_var(vars, name, default, <u64 as EnvParsePrimitive>::parse)` |
+  | a `with` parser: `parse_from_env_vars(..) -> Result<Field, EnvStructError>` and `get_env_entries(..) -> Result<Vec<EnvEntry>, EnvStructError>` | `parse_from_env_vars(..) -> Result<Field, Issue>` and `get_env_entries(..) -> Vec<EnvEntry>`; the issue of an `Err` is recorded as an error, whatever its severity |
+  | `u64::parse_from_env_vars(vars, name, default)` in a parser of your own | `read_var(vars, name.as_ref(), default, <u64 as EnvParsePrimitive>::parse)` |
   | `parse_from_env_var` (the process environment) of `EnvParsePrimitive`, `WithJson` and every other type | `T::from_env`, or `read_var(&EnvVars::process(), ..)` |
   | `get_env_entries` of `EnvParseNested` and `EnvParsePrimitive`, returning a `Result` | returning the `Vec<EnvEntry>`: listing variables cannot fail |
   | `EnvParseNested` implemented by hand | not supported: its parse methods are hidden. Read a type of your own through `EnvParsePrimitive` (one variable) or `#[env(with = …)]` |
@@ -48,9 +48,9 @@
 - An `#[env(...)]` attribute on the struct or enum itself was ignored; it is now read, and any key
   other than `refine` fails to compile.
 - A map key two variables give, as `APP_PORTS_1` and `APP_PORTS_01` do for a number key or
-  `APP_NAMES_A` and `APP_NAMES__A` for a string key, is an error (`duplicate_key`), and so is a key a
-  list map (`HashMap`, `BTreeMap`) gives twice. The later value replaced the earlier one before,
-  without a word.
+  `APP_NAMES_A` and `APP_NAMES__A` for a string key, is an error (`duplicate_key`), and a key given
+  twice in one variable read as a `HashMap` or `BTreeMap` makes the value `invalid` ("two entries have
+  the same key"). The later value replaced the earlier one before, without a word.
 - A field named by a raw identifier (`r#type`) reads `PREFIX_TYPE`, not `PREFIX_R#TYPE`.
 - A value that is not valid unicode is an error (`not_unicode`) even when the field has a default; it
   took the default before, without a word.
@@ -69,14 +69,14 @@
 - `Issue`: what is wrong with one variable. It names the variable, a `Code`, a `Severity`, the value
   it is about, an optional message, the switch that softened it, and the parser's error as its
   `source()`. It is a struct and `Clone`. An application records issues of its own from a `refine`
-  with `Issue::error`, `Issue::warning`, `with_value`, `with_message` and `with_source`; a code of its
+  with `Issue::error`, `Issue::warning`, `Issue::ignored`, `with_value`, `with_message` and `with_source`; a code of its
   own is `Code::Custom("word".into())`, and a message follows the code's text or, with a custom code,
   replaces the word.
 - `Report`: the issues of one parse, in the order found. It reads as a slice, and `has_errors`,
   `errors()` and `warnings()` split it by severity. It prints one line per issue, `error: ` or
-  `warning: ` and the issue's text, then `: ` and the parser's error when there is one, with no caption;
-  its `Debug` writes the same lines,
-  so `fn main() -> Result<(), Report>` prints them. It is a `std::error::Error` that is
+  `warning: ` and the issue's text, then `: ` and the parser's error when there is one, then, for a
+  softened issue, the note naming its switch, with no caption; its `Debug` writes the same lines, so
+  `fn main() -> Result<(), Report>` prints them. It is a `std::error::Error` that is
   `Send + Sync`, so `?` turns it into an `anyhow::Error` or a `Box<dyn Error>`.
 - `T::parse("APP", &vars)` returns the value and the whole report, warnings included; the value is
   `None` exactly when the report holds an error. `from_env` and `from_vars` drop the warnings of a
@@ -101,8 +101,6 @@
   prefix is the switch's variable. A value that parsed but that the check refuses has the code
   `Code::Rejected`. `RefineCtx::var("ftps.port")` gives the variable a field reads, following
   `name`, `flatten` and nested structs, or `None` for a field the struct does not have.
-- A map (`EnvMap`, and an `Option` of one) reports every entry that does not parse, not only the
-  first.
 - `unknown_vars` lists, as `unknown` warnings, the variables under a namespace that no field reads.
 - `Severity` and `Code` are `#[non_exhaustive]`, so new kinds of issue are no break.
 - `EnvJson` implements `Debug`, `Clone`, `Default`, `PartialEq` and `Eq` when its value does, so a
@@ -113,15 +111,16 @@
 - `bool` takes `1/0`, `yes/no` and `on/off`, in any case.
 - `isize`, `BTreeSet`, `VecDeque`, `OsString` (a valid unicode value) and the `std::net` addresses
   parse; `EnvJson::into_inner`.
-
-`#[env(secret)]` marks a field whose variables hold secrets. Their values are shown nowhere the library
-shows a value: not in issues, not in the usage table. An issue of a secret variable holds `<secret>` as
-its value, its source is replaced and its message dropped. What the `refine` of an enclosing struct
-records, and the struct's own `Debug`, stay the application's. A map reads every name under its
-prefix, so mark a map whose prefix covers a secret too.
+- `#[env(secret)]` marks a field whose variables hold secrets. Their values are shown nowhere the library
+  shows a value: not in issues, not in the usage table. An issue of a secret variable holds `<secret>` as
+  its value, its source is replaced and its message dropped. What the `refine` of an enclosing struct
+  records, and the struct's own `Debug`, stay the application's. A map reads every name under its
+  prefix, so mark a map whose prefix covers a secret too.
 
 ### Changed
 
+- A map (`EnvMap`, and an `Option` of one) reports every entry that does not parse, not only the
+  first.
 - The `Debug` of `EnvVars` shows the names of a fixed set, never their values, which may be secrets.
 - The crates declare `rust-version = "1.88"`, which 2.0 already needed through darling 0.24, the derive's
   dependency: an older compiler now stops at that message instead of a build error.

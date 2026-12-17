@@ -1,3 +1,6 @@
+//! The basic setup: a nested config with defaults, read from the environment and printed with its
+//! usage table. Run it with `MY_APP_FILE_PATH=/tmp/app.log cargo run -p envstruct --example basic`.
+
 use envstruct::prelude::*;
 
 #[derive(EnvStruct, Debug)]

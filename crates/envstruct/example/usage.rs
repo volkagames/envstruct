@@ -1,3 +1,6 @@
+//! The usage table of a config holding every supported type. Run it with
+//! `cargo run -p envstruct --example usage`.
+
 use envstruct::prelude::*;
 use std::collections::BTreeMap;
 
