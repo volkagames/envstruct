@@ -1764,18 +1764,17 @@ fn a_secret_is_hidden_whatever_reads_it_first_and_whoever_drives_the_parse() {
     assert!(!format!("{report} {report:?} {report:#?}").contains("SECRET"));
     assert_eq!(shown(&report), [("APP_TOKEN", Some(SECRET_VALUE), None)]);
 
-    let vars = EnvVars::from([("APP_DB", "pg://SECRET"), ("APP_DB_URL", "pg://host")]);
+    // the check pushes the token's issue by hand: only the noted name hides it
+    let vars = EnvVars::from([
+        ("APP_USER", "user"),
+        ("APP_PASSWORD", "pw-longer"),
+        ("APP_TOKEN", "tk-SEC"),
+    ]);
     let mut sink = IssueSink::new();
-    let _ = Sibling::collect_from_env_vars(&vars, "APP", None, &mut sink);
+    let _ = Login::collect_from_env_vars(&vars, "APP", None, &mut sink);
     let report = sink.into_report();
-    assert!(!format!("{report} {report:?} {report:#?}").contains("SECRET"));
-    assert_eq!(
-        shown(&report),
-        [
-            ("APP_DB_URL", Some("pg://host"), Some("must use tls")),
-            ("APP_DB", Some(SECRET_VALUE), None),
-        ]
-    );
+    assert!(!format!("{report} {report:?} {report:#?}").contains("SEC"));
+    assert_eq!(shown(&report), [("APP_TOKEN", Some(SECRET_VALUE), None)]);
 }
 
 fn reject_sections(cfg: &Sections, ctx: &mut RefineCtx<'_>) {
