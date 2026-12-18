@@ -240,6 +240,9 @@ struct Hook {
     marked: Secret<HttpsUrl>,
 }
 
+/// The source text a hidden issue carries in place of the parser's error.
+const SECRET_CAUSE_TEXT: &str = "the parser's error is not shown: it may quote the secret value";
+
 fn source_of(issue: &Issue) -> Option<String> {
     std::error::Error::source(issue).map(ToString::to_string)
 }
@@ -266,8 +269,7 @@ fn a_secret_of_a_type_that_never_quotes_keeps_its_cause() {
         Some("must start with https://")
     );
     // the attribute hides the cause whatever the type says
-    let marked = source_of(&report[2]).unwrap_or_default();
-    assert!(!marked.contains("https://"), "{marked}");
+    assert_eq!(source_of(&report[2]).as_deref(), Some(SECRET_CAUSE_TEXT));
     let printed = format!("{report} {report:?} {report:#?}");
     assert!(!printed.contains("SECRET-"), "{printed}");
     assert!(printed.contains("must start with https://"), "{printed}");
@@ -278,7 +280,6 @@ fn a_secret_of_a_type_that_never_quotes_keeps_its_cause() {
 fn a_secret_of_a_type_that_may_quote_hides_its_cause() {
     let vars = EnvVars::from([("APP_SECRET", "SECRET-3"), ("APP_PLAIN", "80")]);
     let (_, report) = Port::parse("APP", &vars);
-    let source = source_of(&report[0]).unwrap_or_default();
-    assert!(!source.contains("digit"), "{source}");
+    assert_eq!(source_of(&report[0]).as_deref(), Some(SECRET_CAUSE_TEXT));
     assert!(!format!("{report:?}").contains("SECRET-"));
 }
