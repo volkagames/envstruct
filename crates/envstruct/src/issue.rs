@@ -1016,9 +1016,9 @@ impl IssueSink {
     /// Notes the names of the entries marked secret, a variable or a map's `PREFIX_*` pattern, so
     /// an issue a `refine` records about one is hidden. Taken from the listing before anything
     /// is read, so the order the fields parse in, a section's default and a field's type alias
-    /// change nothing. Called by `EnvStruct::parse` and by every derived struct as it starts, so
-    /// a caller that drives the sink itself, or a type written by hand, has them noted too; a
-    /// name noted again is skipped.
+    /// change nothing. Called by `EnvStruct::parse` and by every derived struct as it starts; a
+    /// name noted again is skipped. A type written by hand that a caller collects into its own
+    /// sink, outside `parse`, notes its listing itself before reading.
     #[doc(hidden)]
     pub fn note_secrets(&mut self, entries: &[crate::EnvEntry]) {
         for entry in entries.iter().filter(|entry| entry.secret) {
