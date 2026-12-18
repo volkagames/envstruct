@@ -1396,6 +1396,7 @@ struct Misspelt {
 
 // catches: a misspelt field name passing silently as an issue about no variable
 #[test]
+#[cfg(debug_assertions)]
 #[should_panic(expected = "the refined struct has no field `sise`")]
 fn a_rejection_of_a_field_the_struct_lacks_panics_in_a_debug_build() {
     let _ = Misspelt::parse("APP", &EnvVars::from([("APP_SIZE", "1")]));
@@ -1818,4 +1819,167 @@ fn a_rejection_of_a_secret_section_is_hidden_by_the_field() {
             ("APP_PLAIN", Some("example"), Some("unknown host")),
         ]
     );
+}
+
+fn reject_misspelt_password(cfg: &MisspeltLogin, ctx: &mut RefineCtx<'_>) {
+    ctx.reject(
+        "pasword",
+        Some(cfg.login.password.clone()),
+        "shorter than `pw-SECRET`",
+    );
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = reject_misspelt_password)]
+struct MisspeltLogin {
+    #[env(flatten)]
+    login: Login,
+}
+
+// catches: a release build's rejection of a field the struct lacks recorded as given, its value
+// and words showing whatever the check handed it; and recorded about no variable at all
+#[test]
+#[cfg(not(debug_assertions))]
+fn a_rejection_of_a_field_the_struct_lacks_is_hidden_in_a_release_build() {
+    let vars = EnvVars::from([
+        ("APP_USER", "user"),
+        ("APP_PASSWORD", "pw-SECRET"),
+        ("APP_TOKEN", "tk-longer"),
+    ]);
+    let (_, report) = MisspeltLogin::parse("APP", &vars);
+    assert!(!format!("{report} {report:?} {report:#?}").contains("SECRET"));
+    assert_eq!(shown(&report), [("APP", Some(SECRET_VALUE), None)]);
+
+    let vars = EnvVars::from([
+        ("USER", "user"),
+        ("PASSWORD", "pw-SECRET"),
+        ("TOKEN", "tk-longer"),
+    ]);
+    let (_, report) = MisspeltLogin::parse("", &vars);
+    assert_eq!(shown(&report), [("pasword", Some(SECRET_VALUE), None)]);
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = reject_child)]
+struct Child {
+    #[env(shared)]
+    token: String,
+}
+
+fn reject_child(child: &Child, ctx: &mut RefineCtx<'_>) {
+    ctx.reject("token", Some(child.token.clone()), "too short");
+}
+
+fn reject_parent(parent: &Parent, ctx: &mut RefineCtx<'_>) {
+    let var = format!("{}_PASSWORD", ctx.prefix());
+    ctx.push(Issue::error(var, Code::Rejected).with_value(parent.password.clone()));
+    ctx.reject(
+        "holder.creds",
+        Some(parent.holder.creds.password.clone()),
+        "too short",
+    );
+}
+
+#[derive(EnvStruct, Debug)]
+struct Holder {
+    #[env(secret)]
+    creds: Creds,
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = reject_parent)]
+struct Parent {
+    #[env(flatten)]
+    child: Child,
+    #[env(secret, shared)]
+    token: String,
+    #[env(secret)]
+    password: String,
+    holder: Holder,
+}
+
+// catches: secrets noted only by `parse`, or only by the struct a check belongs to, so a caller
+// driving the sink itself shows a secret a section below rejects, or one an enclosing check
+// pushes by hand; and a secret section reached through a plain one rejected by its field shown
+#[test]
+fn a_caller_driving_the_sink_has_every_secret_below_hidden() {
+    let vars = EnvVars::from([
+        ("APP_TOKEN", "tk-SECRET"),
+        ("APP_PASSWORD", "pw-SECRET"),
+        ("APP_HOLDER_CREDS_PASSWORD", "cr-SECRET"),
+    ]);
+    let mut sink = IssueSink::new();
+    let _ = Parent::collect_from_env_vars(&vars, "APP", None, &mut sink);
+    let report = sink.into_report();
+    assert!(!format!("{report} {report:?} {report:#?}").contains("SECRET"));
+    assert_eq!(
+        shown(&report),
+        [
+            ("APP_TOKEN", Some(SECRET_VALUE), None),
+            ("APP_PASSWORD", Some(SECRET_VALUE), None),
+            ("APP_HOLDER_CREDS", Some(SECRET_VALUE), None),
+        ]
+    );
+}
+
+fn reject_wrapped(cfg: &Wrapped, ctx: &mut RefineCtx<'_>) {
+    let var = ctx.var("shared").unwrap();
+    ctx.push(Issue::error(var, Code::Rejected).with_value(cfg.shared.expose().clone()));
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = reject_wrapped)]
+struct Wrapped {
+    #[env(default = "dev-SECRET")]
+    shared: std::sync::Arc<Secret<String>>,
+    plain: std::sync::Arc<Option<String>>,
+    #[env(parse_with = parse_token)]
+    parsed: Option<Secret<String>>,
+}
+
+fn parse_token(text: &str) -> Result<Option<Secret<String>>, String> {
+    match text.starts_with("tk-") {
+        true => Ok(Some(Secret::new(text.to_owned()))),
+        false => Err(format!("`{text}` is no token")),
+    }
+}
+
+// catches: a wrapper of a `Secret` listing its own entry, unmarked, its default shown; a wrapper
+// taking its inner type's `required` where its own parse still requires the variable; and a field
+// its own parser reads, typed `Option<Secret<..>>`, shown since the derive saw only `Option`
+#[test]
+fn a_wrapper_of_a_secret_is_listed_secret_and_keeps_its_own_required() {
+    let entries = Wrapped::get_env_entries("APP", None);
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| (
+                entry.name.as_str(),
+                entry.default.as_deref(),
+                entry.required,
+                entry.secret
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("APP_SHARED", Some(SECRET_VALUE), false, true),
+            ("APP_PLAIN", None, true, false),
+            ("APP_PARSED", None, true, true),
+        ]
+    );
+
+    let vars = EnvVars::from([("APP_PLAIN", "p"), ("APP_PARSED", "x-SECRET")]);
+    let (_, report) = Wrapped::parse("APP", &vars);
+    assert!(!format!("{report} {report:?} {report:#?}").contains("SECRET"));
+    assert_eq!(
+        report
+            .iter()
+            .map(|issue| (issue.var(), issue.value()))
+            .collect::<Vec<_>>(),
+        [("APP_PARSED", Some(SECRET_VALUE))]
+    );
+
+    let vars = EnvVars::from([("APP_PLAIN", "p"), ("APP_PARSED", "tk-1")]);
+    let (_, report) = Wrapped::parse("APP", &vars);
+    assert!(!format!("{report} {report:?} {report:#?}").contains("SECRET"));
+    assert_eq!(shown(&report), [("APP_SHARED", Some(SECRET_VALUE), None)]);
 }

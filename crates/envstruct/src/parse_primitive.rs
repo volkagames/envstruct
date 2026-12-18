@@ -750,11 +750,13 @@ macro_rules! implement_primitive_t {
                     Ok(T::parse(val.trim())?.into())
                 }
 
-                // `T`'s entry, so a `Secret<T>`'s stays marked and its default hidden
+                // `T`'s entry, so a `Secret<T>`'s stays marked and its default hidden; required
+                // is the wrapper's own, as its parse decides it
                 fn get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Vec<EnvEntry> {
                     let mut entries = T::get_env_entries(prefix, default);
                     for entry in entries.iter_mut() {
                         entry.typ = std::any::type_name::<Self>().to_owned();
+                        entry.required = default.is_none();
                     }
                     entries
                 }

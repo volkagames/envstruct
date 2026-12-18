@@ -324,6 +324,36 @@ struct EnvStructFieldReceiver {
     sep: Option<SpannedValue<String>>,
 }
 
+/// Whether `ty` is written `Secret<..>`, or a wrapper of one value around it (`Option`, `Box`,
+/// `Arc`, `Rc`, `Cell`, `RefCell`), so the derive hides a field its own parser reads too. A
+/// collection is not looked into: its value is the list's, not the item's. An alias hides what
+/// it names.
+fn names_secret(ty: &syn::Type) -> bool {
+    let syn::Type::Path(path) = ty else {
+        return false;
+    };
+    let Some(segment) = path.path.segments.last() else {
+        return false;
+    };
+    if segment.ident == "Secret" {
+        return true;
+    }
+    let wraps_one = ["Option", "Box", "Arc", "Rc", "Cell", "RefCell"]
+        .iter()
+        .any(|wrapper| segment.ident == wrapper);
+    let syn::PathArguments::AngleBracketed(args) = &segment.arguments else {
+        return false;
+    };
+    let mut types = args.args.iter().filter_map(|arg| match arg {
+        syn::GenericArgument::Type(inner) => Some(inner),
+        _ => None,
+    });
+    match (wraps_one, types.next(), types.next()) {
+        (true, Some(inner), None) => names_secret(inner),
+        _ => false,
+    }
+}
+
 impl EnvStructFieldReceiver {
     /// Generates a token stream for the field name or index.
     pub fn name_exr(&self, index: usize) -> proc_macro2::TokenStream {
@@ -384,15 +414,7 @@ impl EnvStructFieldReceiver {
     /// written `Secret<..>`. What the derive records about such a field runs in a secret scope;
     /// see [`Self::derive_hides`] for whether that scope keeps a parser's cause.
     pub fn is_secret(&self) -> bool {
-        let named_secret = match &self.ty {
-            syn::Type::Path(path) => path
-                .path
-                .segments
-                .last()
-                .is_some_and(|segment| segment.ident == "Secret"),
-            _ => false,
-        };
-        self.secret || named_secret
+        self.secret || names_secret(&self.ty)
     }
 
     /// Whether the derive's secret scope hides a parser's cause too. A field marked
@@ -865,10 +887,6 @@ fn collect_fn(
     let refine_call = refine.map(|refine| {
         quote_spanned! {refine.span() =>
             if let (true, ::core::option::Option::Some(__envstruct_value)) = (__envstruct_parsed, &__envstruct_this) {
-                // `parse` noted them already; a caller that drives the sink itself did not
-                let __envstruct_entries =
-                    <Self as ::envstruct::EnvParseNested>::get_env_entries(__envstruct_prefix, default);
-                sink.note_secrets(&__envstruct_entries);
                 #refine(__envstruct_value, &mut ::envstruct::RefineCtx::new(
                     __envstruct_prefix,
                     sink,
@@ -889,6 +907,15 @@ fn collect_fn(
             let __envstruct_mark = sink.mark();
             let __envstruct_prefix: &str = ::core::convert::AsRef::<str>::as_ref(&prefix);
             let _ = default;
+            // the outermost struct notes every secret variable below it before any is read, so a
+            // `refine` anywhere hides an issue about one, whatever parses first and whoever
+            // drives the sink
+            let __envstruct_outermost = sink.enter_struct();
+            if __envstruct_outermost {
+                let __envstruct_listing =
+                    <Self as ::envstruct::EnvParseNested>::get_env_entries(__envstruct_prefix, default);
+                sink.note_secrets(&__envstruct_listing);
+            }
             #( #gate_stmts )*
             #off_stmts
             #( #field_stmts )*
@@ -897,6 +924,7 @@ fn collect_fn(
             let __envstruct_this: ::core::option::Option<Self> = #this;
             #refine_call
             #switch_off_parsed
+            sink.leave_struct();
             __envstruct_this
         }
     }
