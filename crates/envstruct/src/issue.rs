@@ -6,7 +6,8 @@
 //! longer and its control characters escaped, and its source, the parser's own error, may quote it
 //! too: the library's own parsers quote it the same way. The
 //! value of a `#[env(secret)]` variable is shown nowhere: the issue holds [`SECRET_VALUE`] instead,
-//! its source is replaced and its message dropped.
+//! its source is replaced, unless a `Secret<T>` whose `T` never quotes the value keeps it, and its
+//! message dropped.
 //!
 //! Two attributes shape the result:
 //! - `#[env(gate)]` on a switch field: while the switch is off nothing reads its section, so what
@@ -445,13 +446,18 @@ impl Issue {
         self.gate.as_deref()
     }
 
-    /// The issue as recorded inside a `#[env(secret)]` field: the value becomes
-    /// [`SECRET_VALUE`] and the source a fixed cause, where it had them, and the message, which
-    /// may quote the secret, is dropped. Names are not secret, so the rest is kept.
-    pub(crate) fn hidden(self) -> Self {
-        let source = self
-            .source
-            .map(|_| Arc::new(SecretCause) as Arc<dyn std::error::Error + Send + Sync + 'static>);
+    /// The issue as recorded inside a secret field: the value becomes [`SECRET_VALUE`] where it
+    /// had one, and the message, which may quote the secret, is dropped. The source becomes a
+    /// fixed cause unless `keeps_cause`: the parser said its errors never quote the value. Names
+    /// are not secret, so the rest is kept.
+    pub(crate) fn hidden(self, keeps_cause: bool) -> Self {
+        let source = if keeps_cause {
+            self.source
+        } else {
+            self.source.map(|_| {
+                Arc::new(SecretCause) as Arc<dyn std::error::Error + Send + Sync + 'static>
+            })
+        };
         Self {
             value: self.value.map(|_| SECRET_VALUE.into()),
             message: None,
@@ -824,9 +830,10 @@ pub struct IssueSink {
     /// every name listed that covers it belongs to a section switched off, so a variable a field
     /// still on reads stays an error.
     listed: Vec<String>,
-    /// How many `#[env(secret)]` fields enclose the one being parsed: while any does, an issue
-    /// recorded is hidden.
-    secret: usize,
+    /// The secret fields that enclose the one being parsed, innermost last: while any does, an
+    /// issue recorded is hidden. Each says whether it keeps the cause (`true` for a `Secret<T>`
+    /// whose `T` never quotes the value); the cause is kept only when every one does.
+    secret: Vec<bool>,
 }
 
 #[derive(Debug)]
@@ -885,9 +892,9 @@ impl IssueSink {
 
     /// Records `issue`.
     ///
-    /// Inside a `#[env(secret)]` field every issue is hidden, whoever records it: the derive, a
-    /// parse type, or a `refine` of a struct below the field. Its value, source and message may
-    /// quote the secret.
+    /// Inside a secret field every issue is hidden, whoever records it: the derive, a parse type,
+    /// or a `refine` of a struct below the field. Its value and message may quote the secret, and
+    /// so may its source, which is replaced unless every enclosing secret scope keeps it.
     pub fn push(&mut self, issue: Issue) {
         let issue = self.recorded(issue);
         self.issues.push(issue);
@@ -898,13 +905,14 @@ impl IssueSink {
         self.listed = listed;
     }
 
-    /// `issue` as recorded: hidden inside a `#[env(secret)]` field.
+    /// `issue` as recorded: hidden inside a secret field, its cause kept only where every
+    /// enclosing secret field keeps it.
     fn recorded(&self, issue: Issue) -> Issue {
-        if self.secret > 0 {
-            issue.hidden()
-        } else {
-            issue
+        if self.secret.is_empty() {
+            return issue;
         }
+        let keeps_cause = self.secret.iter().all(|keeps| *keeps);
+        issue.hidden(keeps_cause)
     }
 
     /// Records `issue` for a `refine`: an error about a variable, or a prefix, that only sections
@@ -960,14 +968,21 @@ impl IssueSink {
         true
     }
 
-    /// Starts the parse of a `#[env(secret)]` field. Called by the derive.
+    /// Starts the parse of a `#[env(secret)]` field: what it records is hidden, its cause
+    /// included. Called by the derive.
     pub fn enter_secret(&mut self) {
-        self.secret += 1;
+        self.secret.push(false);
     }
 
-    /// Ends the parse of a `#[env(secret)]` field. Called by the derive.
+    /// Starts the parse of a `Secret<T>` whose `T` never quotes the value in its errors: what it
+    /// records is hidden but keeps its cause. Called by `Secret`.
+    pub fn enter_secret_keeping_cause(&mut self) {
+        self.secret.push(true);
+    }
+
+    /// Ends the parse of a secret field. Called by the derive and by `Secret`.
     pub fn leave_secret(&mut self) {
-        self.secret = self.secret.saturating_sub(1);
+        self.secret.pop();
     }
 
     /// Gives `message` to every `Code::Missing` issue recorded since `mark` that has none: why an
@@ -1403,7 +1418,7 @@ mod tests {
         .with_message("hunter2 again")
         .with_source("hunter2 in the cause")
         .softened("G")
-        .hidden();
+        .hidden(false);
         assert_eq!(issue.value(), Some(SECRET_VALUE));
         assert_eq!(issue.message(), None);
         assert_eq!(issue.gate(), Some("G"));
@@ -1418,7 +1433,7 @@ mod tests {
         assert_eq!(source.as_deref(), Some(SECRET_CAUSE));
         assert!(!format!("{} {:?}", issue, issue).contains("hunter2"));
 
-        let bare = Issue::error("V", Code::Invalid).hidden();
+        let bare = Issue::error("V", Code::Invalid).hidden(false);
         assert_eq!(bare.value(), None);
         assert!(std::error::Error::source(&bare).is_none());
     }

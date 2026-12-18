@@ -217,3 +217,68 @@ fn a_secret_read_by_another_parser_stays_hidden() {
     let usage = OtherParsers::usage("APP");
     assert!(!usage.contains("SECRET-"), "{usage}");
 }
+
+/// A URL whose errors only name the rule: `QUOTES_VALUE` is `false`.
+struct HttpsUrl(String);
+
+impl EnvParsePrimitive for HttpsUrl {
+    const QUOTES_VALUE: bool = false;
+
+    fn parse(val: &str) -> Result<Self, BoxError> {
+        if !val.starts_with("https://") {
+            return Err("must start with https://".into());
+        }
+        Ok(Self(val.to_owned()))
+    }
+}
+
+#[derive(EnvStruct)]
+struct Hook {
+    url: Secret<HttpsUrl>,
+    maybe: Option<Secret<HttpsUrl>>,
+    #[env(secret)]
+    marked: Secret<HttpsUrl>,
+}
+
+fn source_of(issue: &Issue) -> Option<String> {
+    std::error::Error::source(issue).map(ToString::to_string)
+}
+
+// catches: `Secret` ignoring `QUOTES_VALUE` (the rule's words replaced), `QUOTES_VALUE = false`
+// letting the value through, an `Option` of it hiding the cause, and `#[env(secret)]` keeping a
+// cause the attribute promises to hide
+#[test]
+fn a_secret_of_a_type_that_never_quotes_keeps_its_cause() {
+    let bad = "http://user:SECRET-9@host";
+    let vars = EnvVars::from([("URL", bad), ("MAYBE", bad), ("MARKED", bad)]);
+    let (value, report) = Hook::parse("", &vars);
+    assert!(value.is_none());
+    assert_eq!(report.len(), 3, "{report}");
+    for issue in report.iter() {
+        assert_eq!(issue.value(), Some(SECRET_VALUE), "{issue}");
+    }
+    assert_eq!(
+        source_of(&report[0]).as_deref(),
+        Some("must start with https://")
+    );
+    assert_eq!(
+        source_of(&report[1]).as_deref(),
+        Some("must start with https://")
+    );
+    // the attribute hides the cause whatever the type says
+    let marked = source_of(&report[2]).unwrap_or_default();
+    assert!(!marked.contains("https://"), "{marked}");
+    let printed = format!("{report} {report:?} {report:#?}");
+    assert!(!printed.contains("SECRET-"), "{printed}");
+    assert!(printed.contains("must start with https://"), "{printed}");
+}
+
+// catches: the cause of a type with the default `QUOTES_VALUE` kept inside a `Secret`
+#[test]
+fn a_secret_of_a_type_that_may_quote_hides_its_cause() {
+    let vars = EnvVars::from([("APP_SECRET", "SECRET-3"), ("APP_PLAIN", "80")]);
+    let (_, report) = Port::parse("APP", &vars);
+    let source = source_of(&report[0]).unwrap_or_default();
+    assert!(!source.contains("digit"), "{source}");
+    assert!(!format!("{report:?}").contains("SECRET-"));
+}

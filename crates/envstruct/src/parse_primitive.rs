@@ -113,6 +113,47 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 /// assert_eq!(config.mode, Mode::Remote);
 /// ```
 pub trait EnvParsePrimitive {
+    /// Whether an error of [`parse`](Self::parse) may quote the text it refuses. A type whose
+    /// errors only name the rule the text breaks sets it to `false`: inside a `Secret<Self>` its
+    /// error is then kept as the issue's source, so the reader learns why the value was refused
+    /// while the value stays hidden. `true` by default, which hides the error of a `Secret`.
+    ///
+    /// `false` is a promise the type keeps for every text, including a value that holds a
+    /// secret: the library cannot check it. A `#[env(secret)]` field hides the error whatever the
+    /// type says.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use envstruct::prelude::*;
+    ///
+    /// struct HttpUrl(String);
+    ///
+    /// impl EnvParsePrimitive for HttpUrl {
+    ///     const QUOTES_VALUE: bool = false;
+    ///
+    ///     fn parse(val: &str) -> Result<Self, BoxError> {
+    ///         if !val.starts_with("https://") {
+    ///             return Err("must start with https://".into());
+    ///         }
+    ///         Ok(Self(val.to_owned()))
+    ///     }
+    /// }
+    ///
+    /// #[derive(EnvStruct)]
+    /// struct Hook {
+    ///     url: Secret<HttpUrl>,
+    /// }
+    ///
+    /// let Err(report) = Hook::from_vars("", [("URL", "http://user:hunter2@host")]) else {
+    ///     panic!("an http URL parsed");
+    /// };
+    /// let text = report.to_string();
+    /// assert!(text.contains("must start with https://"), "{text}");
+    /// assert!(!text.contains("hunter2"), "{text}");
+    /// ```
+    const QUOTES_VALUE: bool = true;
+
     /// Parses the text of a variable, or a declared default, into the type.
     ///
     /// # Errors

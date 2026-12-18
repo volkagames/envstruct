@@ -1,6 +1,14 @@
 # Changelog
 
-## 3.0.1
+## 3.1.0
+
+### Added
+
+- `EnvParsePrimitive::QUOTES_VALUE`, `true` by default. A type whose errors only name the rule a
+  text breaks sets it to `false`, and a `Secret<T>` of it then keeps that error as the issue's
+  source: the reader learns why a secret value was refused (`must start with https://`) while the
+  value stays hidden, where the error was replaced by a fixed cause before. A `#[env(secret)]`
+  field and a `Secret` read by another parser (`with`, `parse_with`, `sep`) still replace it.
 
 ### Changed
 

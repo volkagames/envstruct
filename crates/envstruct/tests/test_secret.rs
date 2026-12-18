@@ -331,6 +331,31 @@ struct SecretStandIn {
     pair: One,
 }
 
+#[derive(EnvStruct, Debug)]
+struct SecretTypeStandIn {
+    #[env(flatten, gate)]
+    pin: Option<bool>,
+    // the same, the field hidden by its `Secret` type rather than the attribute
+    #[env(default = "SECRET-9")]
+    pair: Secret<One>,
+}
+
+#[test]
+fn the_default_of_a_secret_type_stand_in_is_hidden() {
+    // catches the stand-in's error recorded outside a secret scope for a `Secret` field read by
+    // its own type: the type's scope covers only its parse, not the error the derive adds after
+    let vars = EnvVars::from([("APP", "false"), ("APP_PAIR_A", "SECRET-10")]);
+    let (value, report) = SecretTypeStandIn::parse("APP", &vars);
+    assert!(value.is_none());
+    assert!(report
+        .iter()
+        .any(|issue| issue.code().as_str() == "invalid_default"));
+    for issue in &report {
+        let text = format!("{} {:?}", shown(issue), issue.value());
+        assert!(!text.contains("SECRET-"), "{text}");
+    }
+}
+
 #[test]
 fn the_default_of_a_secret_stand_in_is_hidden() {
     // catches recording the error of a stand-in that cannot be built outside the secret field:

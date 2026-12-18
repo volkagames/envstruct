@@ -91,7 +91,12 @@ impl<T: EnvParsePrimitive> EnvParsePrimitive for Secret<T> {
         default: Option<&str>,
         sink: &mut IssueSink,
     ) -> Option<Self> {
-        sink.enter_secret();
+        // a `T` whose errors only name its rule keeps them, so the reader learns why
+        if T::QUOTES_VALUE {
+            sink.enter_secret();
+        } else {
+            sink.enter_secret_keeping_cause();
+        }
         let value = T::collect_from_env_vars(vars, var_name, default, sink);
         sink.leave_secret();
         value.map(Self)

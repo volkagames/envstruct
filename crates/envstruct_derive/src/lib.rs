@@ -381,9 +381,8 @@ impl EnvStructFieldReceiver {
     }
 
     /// Whether the field's variables are hidden: it is marked `#[env(secret)]`, or its type is
-    /// written `Secret<..>`. The type alone hides them only where the type's own parser reads the
-    /// variable; a `with`, `parse_with` or `sep` field is read by another parser, so the derive
-    /// hides it by the type's name.
+    /// written `Secret<..>`. What the derive records about such a field runs in a secret scope;
+    /// see [`Self::derive_hides`] for whether that scope keeps a parser's cause.
     pub fn is_secret(&self) -> bool {
         let named_secret = match &self.ty {
             syn::Type::Path(path) => path
@@ -394,6 +393,16 @@ impl EnvStructFieldReceiver {
             _ => false,
         };
         self.secret || named_secret
+    }
+
+    /// Whether the derive's secret scope hides a parser's cause too. A field marked
+    /// `#[env(secret)]` always; a field typed `Secret<..>` where another parser reads it (`with`,
+    /// `parse_with`, `sep`) too. Read by its own type, a `Secret` field's scope keeps the cause,
+    /// and `Secret` itself hides it unless its inner type says it never quotes the value
+    /// (`EnvParsePrimitive::QUOTES_VALUE`).
+    pub fn derive_hides(&self) -> bool {
+        let read_by_type = self.with.is_none() && !self.reads_one_var();
+        self.secret || (self.is_secret() && !read_by_type)
     }
 
     /// Whether the field is read from its one variable by the derive itself, through
@@ -593,21 +602,27 @@ fn collect_fn(
         .enumerate()
         .filter(|(_, field)| !field.skip)
         .collect();
-    // `body` run as a `#[env(secret)]` field's parse: whatever it records into `sink` is hidden.
+    // `body` run in a secret field's scope: whatever it records into `sink` is hidden, the
+    // stand-in's own `invalid_default` included; the cause too, unless the field is a `Secret`
+    // read by its own type, which decides about the cause itself
     let secretly = |field: &EnvStructFieldReceiver,
                     sink: &proc_macro2::TokenStream,
                     body: proc_macro2::TokenStream| {
-        if field.is_secret() {
-            quote! {
-                {
-                    #sink.enter_secret();
-                    let __envstruct_value = #body;
-                    #sink.leave_secret();
-                    __envstruct_value
-                }
-            }
+        if !field.is_secret() {
+            return body;
+        }
+        let enter = if field.derive_hides() {
+            quote!(#sink.enter_secret();)
         } else {
-            body
+            quote!(#sink.enter_secret_keeping_cause();)
+        };
+        quote! {
+            {
+                #enter
+                let __envstruct_value = #body;
+                #sink.leave_secret();
+                __envstruct_value
+            }
         }
     };
     // The parse of `field` from the variables `vars` into the sink `sink`, an `Option` of the type

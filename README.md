@@ -325,7 +325,7 @@ The rules for the stand-ins a section switched off holds, and for when an error 
 
 | Where | A secret variable | Any other variable |
 |---|---|---|
-| an issue | `value()` is `<secret>` (`SECRET_VALUE`); the parser's error, which may quote the value, is replaced, and the message is dropped | the value, the message and the parser's error |
+| an issue | `value()` is `<secret>` (`SECRET_VALUE`); the parser's error, which may quote the value, is replaced, unless the field is a `Secret<T>` whose `T` sets `QUOTES_VALUE = false`; the message is dropped | the value, the message and the parser's error |
 | the usage table | a default is shown as `"<secret>"` | the default |
 | the `Debug` of `EnvVars` | the name only | the name only |
 
@@ -334,6 +334,8 @@ A variable not marked is shown everywhere, so mark every field that can hold a s
 Inside a marked field every issue keeps only its variable, code, severity and switch, and its text is the library's own, whoever records it, a parser written by hand or a `refine` of a struct below the field included: an application's own message there is dropped too. An issue the `refine` of an enclosing struct records holds whatever the check puts in it, and the struct's own `Debug` is the application's.
 
 `Secret<T>` carries the marking in the type: its `Debug` and `Display` write `<secret>`, its issues hold `<secret>` as their value, and its usage entries hide the default, all like a `#[env(secret)]` field's, with no attribute to leave out. A field read by its own parser (`with`, `parse_with`) is hidden by the type as written: the derive sees the name `Secret`, so a type alias of it needs `#[env(secret)]` on such a field. The value is there through `expose()` and `into_inner()`: comparing it or logging it is the application's call, and `Secret` has no `PartialEq` to make it by accident. A secret inside a collection is not hidden by the item: a `Vec<Secret<String>>` shows the list's own value when the list does not parse. Write `Secret<Vec<String>>`, which hides the list whole.
+
+A type whose errors only name the rule a text breaks, never the text, says so with `const QUOTES_VALUE: bool = false` in its `EnvParsePrimitive` impl. A `Secret<T>` of it, where `T` itself sets the constant and reads the variable, keeps that error as the issue's source, so the reader learns why a secret value was refused ("must start with https://") while the value stays hidden. The library cannot check the promise: a type that sets it and quotes its text leaks the secret. A `#[env(secret)]` field, a `Secret` read by another parser (`with`, `parse_with`, `sep`) and a `Secret` of a wrapper (`Secret<Option<T>>`, `Secret<Vec<T>>`) hide the error whatever the type says; write `Option<Secret<T>>`.
 
 ## Supported types
 
