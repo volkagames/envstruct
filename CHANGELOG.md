@@ -14,6 +14,10 @@
 - An issue a `refine` records about a secret field's variable, with `push` or `reject`, is hidden
   like the field's own issues: its value shows as `<secret>` and its message is dropped. A check
   runs after its fields are parsed, so before this it could show a secret value it was handed.
+  The variable is matched by its exact name, as the usage table lists it: the variables of a
+  nested, flattened or `var`-named secret section and a secret that fell back to its default
+  are hidden, and a sibling whose name only starts with a secret's (`APP_DB_URL` beside a secret
+  `APP_DB`) is shown.
 
 ## 3.1.0
 

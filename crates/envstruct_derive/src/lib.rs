@@ -616,10 +616,8 @@ fn collect_fn(
         } else {
             quote!(#sink.enter_secret_keeping_cause();)
         };
-        let var_name_expr = field.var_name_expr();
         quote! {
             {
-                #sink.note_secret(::core::convert::AsRef::<str>::as_ref(&#var_name_expr));
                 #enter
                 let __envstruct_value = #body;
                 #sink.leave_secret();
@@ -677,11 +675,31 @@ fn collect_fn(
         };
         secretly(field, &sink, parse)
     };
+    // a secret field's names, noted before it is read and whether set or not, so an issue a
+    // `refine` records about one later is hidden: every variable it reads, and the prefix of a
+    // nested section (a flattened one has none of its own: its prefix is the struct's)
+    let note_secret = |field: &EnvStructFieldReceiver| {
+        if !field.is_secret() {
+            return quote!();
+        }
+        let entries = field.entries_expr();
+        let own = if field.flatten {
+            quote!()
+        } else {
+            let var_name_expr = field.var_name_expr();
+            quote!(sink.note_secret(::core::convert::AsRef::<str>::as_ref(&#var_name_expr));)
+        };
+        quote! {
+            sink.note_secret_entries(&#entries);
+            #own
+        }
+    };
     let parse_stmt = |index: usize, field: &EnvStructFieldReceiver| {
         let local = local(index);
         let ty = &field.ty;
         let parse = parse_expr(field, quote!(vars), quote!(sink));
-        match &field.default_value {
+        let note = note_secret(field);
+        let read = match &field.default_value {
             // the default is evaluated only while none of the field's variables is set; once one
             // is, the field parses as if it had no default
             Some(DefaultValueAttr(_)) => {
@@ -703,6 +721,10 @@ fn collect_fn(
             None => quote_spanned! {field.ty.span() =>
                 let #local: ::core::option::Option<#ty> = #parse.map(::core::convert::Into::into);
             },
+        };
+        quote! {
+            #note
+            #read
         }
     };
 

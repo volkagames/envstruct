@@ -119,7 +119,9 @@ impl<T: EnvParseNested> EnvParseNested for Secret<T> {
         default: Option<&str>,
         sink: &mut IssueSink,
     ) -> Option<Self> {
+        // the section's own prefix, and every variable inside it, set or not
         sink.note_secret(var_name.as_ref());
+        sink.note_secret_entries(&T::get_env_entries(var_name.as_ref(), default));
         sink.enter_secret();
         let value = T::collect_from_env_vars(vars, var_name, default, sink);
         sink.leave_secret();

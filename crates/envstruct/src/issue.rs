@@ -1013,22 +1013,27 @@ impl IssueSink {
         self.secret.pop();
     }
 
-    /// Notes that a secret field reads `name`, a variable or a section's prefix, so an issue a
-    /// `refine` records about it later is hidden too. Called by the derive and by `Secret`.
+    /// Notes that a secret field reads `name`: a variable, a map's `PREFIX_*` pattern, or the
+    /// prefix a nested secret section is named by. An issue a `refine` records later about that
+    /// exact name is hidden too. Called by the derive and by `Secret`.
     #[doc(hidden)]
     pub fn note_secret(&mut self, name: &str) {
         self.secret_vars.push(name.to_owned());
     }
 
-    /// Whether `var` is a variable a secret field reads, or lies inside a secret section.
+    /// Notes every variable `entries` lists, as [`note_secret`](Self::note_secret) does: the
+    /// names a secret field reads, its flattened and nested ones included, whether set or not.
+    #[doc(hidden)]
+    pub fn note_secret_entries(&mut self, entries: &[crate::EnvEntry]) {
+        for entry in entries {
+            self.note_secret(&entry.name);
+        }
+    }
+
+    /// Whether `var` is a name a secret field reads: matched exactly, or by a map's pattern, so a
+    /// sibling whose name only starts with a secret's (`APP_DB_URL` beside `APP_DB`) is not.
     fn is_secret_var(&self, var: &str) -> bool {
-        self.secret_vars.iter().any(|name| {
-            reads(name, var)
-                || (!name.is_empty()
-                    && var
-                        .strip_prefix(name.as_str())
-                        .is_some_and(|rest| rest.starts_with('_')))
-        })
+        self.secret_vars.iter().any(|name| reads(name, var))
     }
 
     /// Gives `message` to every `Code::Missing` issue recorded since `mark` that has none: why an

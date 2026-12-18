@@ -1506,3 +1506,149 @@ fn a_refines_issue_about_a_secret_field_is_hidden() {
     assert_eq!(report[0].value(), Some(SECRET_VALUE));
     assert!(!format!("{report} {report:?}").contains("k-SEC"));
 }
+
+fn reject_db_url(cfg: &Sibling, ctx: &mut RefineCtx<'_>) {
+    ctx.reject("db_url", Some(cfg.db_url.clone()), "must use tls");
+    ctx.reject("db", Some(cfg.db.expose().clone()), "must use tls");
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = reject_db_url)]
+struct Sibling {
+    db: Secret<String>,
+    db_url: String,
+}
+
+#[derive(EnvStruct, Debug)]
+struct Creds {
+    password: String,
+}
+
+fn reject_flat(cfg: &Flat, ctx: &mut RefineCtx<'_>) {
+    ctx.reject("port", Some(cfg.port.to_string()), "too low");
+    ctx.reject(
+        "creds.password",
+        Some(cfg.creds.password.clone()),
+        "too short",
+    );
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = reject_flat)]
+struct Flat {
+    port: u16,
+    #[env(flatten, secret)]
+    creds: Creds,
+}
+
+fn reject_named(cfg: &Named, ctx: &mut RefineCtx<'_>) {
+    ctx.reject(
+        "creds.password",
+        Some(cfg.creds.password.clone()),
+        "too short",
+    );
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = reject_named)]
+struct Named {
+    #[env(secret, var = "creds")]
+    creds: Creds,
+}
+
+fn dev_token() -> String {
+    "dev-SECRET".into()
+}
+
+fn reject_token(cfg: &Defaulted, ctx: &mut RefineCtx<'_>) {
+    ctx.reject("token", Some(cfg.token.clone()), "a development token");
+    ctx.reject("user", Some(cfg.user.clone()), "unknown");
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = reject_token)]
+struct Defaulted {
+    user: String,
+    #[env(secret, default_value = dev_token())]
+    token: String,
+}
+
+/// Every issue as `(var, value, message)`, in order.
+fn shown(report: &Report) -> Vec<(&str, Option<&str>, Option<&str>)> {
+    report
+        .iter()
+        .map(|issue| (issue.var(), issue.value(), issue.message()))
+        .collect()
+}
+
+// catches: a secret's name matched as a prefix, so a sibling whose name starts with it is hidden;
+// and the secret itself shown once the prefix rule is gone
+#[test]
+fn a_sibling_whose_name_starts_with_a_secrets_stays_shown() {
+    let vars = EnvVars::from([("APP_DB", "pg://SECRET"), ("APP_DB_URL", "pg://host")]);
+    let (_, report) = Sibling::parse("APP", &vars);
+    assert!(!format!("{report} {report:?} {report:#?}").contains("SECRET"));
+    assert_eq!(
+        shown(&report),
+        [
+            ("APP_DB_URL", Some("pg://host"), Some("must use tls")),
+            ("APP_DB", Some(SECRET_VALUE), None),
+        ]
+    );
+}
+
+// catches: a flattened secret noted by its section's prefix, which is the struct's own, so every
+// sibling is hidden; and its variables left unnoted, under a prefix and under none
+#[test]
+fn a_flattened_secret_hides_its_own_variables_only() {
+    let vars = EnvVars::from([("APP_PORT", "1"), ("APP_PASSWORD", "pw-SECRET")]);
+    let (_, report) = Flat::parse("APP", &vars);
+    assert!(!format!("{report} {report:?} {report:#?}").contains("SECRET"));
+    assert_eq!(
+        shown(&report),
+        [
+            ("APP_PORT", Some("1"), Some("too low")),
+            ("APP_PASSWORD", Some(SECRET_VALUE), None),
+        ]
+    );
+
+    let vars = EnvVars::from([("PORT", "1"), ("PASSWORD", "pw-SECRET")]);
+    let (_, report) = Flat::parse("", &vars);
+    assert!(!format!("{report} {report:?} {report:#?}").contains("SECRET"));
+    assert_eq!(
+        shown(&report),
+        [
+            ("PORT", Some("1"), Some("too low")),
+            ("PASSWORD", Some(SECRET_VALUE), None),
+        ]
+    );
+}
+
+// catches: a nested secret noted by the name as written in `var`, which differs from the
+// variable's spelling, so its variables are not hidden
+#[test]
+fn a_nested_secret_named_by_var_hides_its_variables() {
+    let vars = EnvVars::from([("CREDS_PASSWORD", "pw-SECRET")]);
+    let (_, report) = Named::parse("", &vars);
+    assert!(!format!("{report} {report:?} {report:#?}").contains("SECRET"));
+    assert_eq!(
+        shown(&report),
+        [("CREDS_PASSWORD", Some(SECRET_VALUE), None)]
+    );
+}
+
+// catches: a secret noted only once its variable is read, so a default it falls back to is shown;
+// and a plain sibling hidden with it
+#[test]
+fn a_secrets_default_is_hidden_when_its_variable_is_unset() {
+    let vars = EnvVars::from([("APP_USER", "nobody")]);
+    let (_, report) = Defaulted::parse("APP", &vars);
+    assert!(!format!("{report} {report:?} {report:#?}").contains("SECRET"));
+    assert_eq!(
+        shown(&report),
+        [
+            ("APP_TOKEN", Some(SECRET_VALUE), None),
+            ("APP_USER", Some("nobody"), Some("unknown")),
+        ]
+    );
+}
