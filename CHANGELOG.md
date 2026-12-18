@@ -16,8 +16,10 @@
   length (`… (262144 characters)`), so a data URI or a JSON document no longer pastes itself whole
   into every line that reports it; the errors of `bool` and `Duration`, which quote the value, cut
   it the same way. `Issue::value` still gives the value whole.
-- A control character in a value shows escaped (`\n`) in an issue's text and in those errors, so
-  a value can neither break its issue's line nor forge another line of a `Report`.
+- A control character, a line or paragraph separator (U+2028, U+2029) and a text-direction mark
+  (U+202E and its kin) in a value show escaped (`\n`, `\u{2028}`) in an issue's text and in those
+  errors, so a value can neither break its issue's line, forge another line of a `Report`, nor
+  reorder the text around it.
 
 ## 3.0.0 (2026-12-16)
 

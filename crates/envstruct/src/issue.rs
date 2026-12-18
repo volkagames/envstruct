@@ -3,8 +3,8 @@
 //! A parse reads every field, records what is wrong with each as an [`Issue`] and goes on, so a
 //! configuration with three mistakes shows all three at once; the [`Report`] holds them in the
 //! order found. An issue shows the value that does not parse, its first 64 characters when it is
-//! longer and its control characters escaped, and its source, the parser's own error, may quote it
-//! too: the library's own parsers quote it the same way. The
+//! longer and its control, line-separator and text-direction characters escaped, and its source,
+//! the parser's own error, may quote it too: the library's own parsers quote it the same way. The
 //! value of a `#[env(secret)]` variable is shown nowhere: the issue holds [`SECRET_VALUE`] instead,
 //! its source is replaced, unless a `Secret<T>` whose `T` never quotes the value keeps it, and its
 //! message dropped.
@@ -34,15 +34,32 @@ use std::{borrow::Cow, fmt, sync::Arc};
 pub(crate) const SHOWN_VALUE_CHARS: usize = 64;
 
 /// A value as an issue's text, or a parser's own error, shows it: whole up to
-/// [`SHOWN_VALUE_CHARS`], else cut there and marked. A control character is written escaped
-/// (`\n`), so a value cannot break its issue's line or forge another one.
+/// [`SHOWN_VALUE_CHARS`], else cut there and marked. A control character, a line or paragraph
+/// separator and a text-direction mark are written escaped (`\n`, `\u{2028}`, `\u{202e}`), so a
+/// value cannot break its issue's line, forge another one, or reorder the text a reader sees.
 pub(crate) struct Shown<'a>(pub(crate) &'a str);
+
+/// Whether `c` is written escaped in a shown value: it could break a line where the text is read
+/// (a terminal, a log viewer, a browser) or reorder the text around it.
+fn is_escaped(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{2028}'
+                | '\u{2029}'
+                | '\u{061c}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}'
+        )
+}
 
 impl fmt::Display for Shown<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut chars = self.0.chars();
         for c in chars.by_ref().take(SHOWN_VALUE_CHARS) {
-            if c.is_control() {
+            if is_escaped(c) {
                 write!(f, "{}", c.escape_default())?;
             } else {
                 write!(f, "{c}")?;
@@ -169,7 +186,7 @@ impl fmt::Display for Code {
 ///
 /// The texts, `X` standing for the variable and `v` for the value, the one without a value
 /// second; a value longer than 64 characters shows as its first 64, `…` and its length, and a
-/// control character in it shows escaped:
+/// control, line-separator or text-direction character in it shows escaped:
 ///
 /// ```text
 /// Missing         `X` is not set or is empty
@@ -1339,6 +1356,29 @@ mod tests {
         let text = issue.to_string();
         assert_eq!(text, "`V`: value `1\\nerror: forged` does not parse");
         assert_eq!(issue.value(), Some("1\nerror: forged"));
+    }
+
+    /// A line separator, a paragraph separator and a text-direction mark show escaped: a log
+    /// viewer may break a line at the first two, and the last reorders what a reader sees.
+    /// Catches each dropped from the escaped set, which `is_control` alone does not cover.
+    #[test]
+    fn a_line_separator_and_a_direction_mark_show_escaped() {
+        let cases = [
+            ("a\u{2028}b", "a\\u{2028}b"),
+            ("a\u{2029}b", "a\\u{2029}b"),
+            ("a\u{202e}b", "a\\u{202e}b"),
+            ("a\u{2066}b", "a\\u{2066}b"),
+            ("a\u{200f}b", "a\\u{200f}b"),
+            ("a\u{61c}b", "a\\u{61c}b"),
+        ];
+        for (value, shown) in cases {
+            let text = Issue::error("V", Code::Invalid)
+                .with_value(value)
+                .to_string();
+            assert_eq!(text, format!("`V`: value `{shown}` does not parse"));
+        }
+        // a printable character outside ASCII is shown as it is
+        assert_eq!(Shown("é").to_string(), "é");
     }
 
     #[test]
