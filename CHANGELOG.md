@@ -18,7 +18,7 @@
   like the field's own issues: its value shows as `<secret>` and its message is dropped. A check
   runs after its fields are parsed, so before this it could show a secret value it was handed.
   `push` matches the variable by its exact name against the usage listing's secret variables,
-  which the outermost struct notes before anything is read, whoever drives the parse: the
+  which every struct notes before its fields are read, whoever drives the parse: the
   variables of a nested, flattened or `var`-named secret
   section, a secret a default stands in for, and a secret read after the section whose check
   names it are hidden, and a sibling whose name only starts with a secret's (`APP_DB_URL` beside
@@ -29,6 +29,16 @@
 - A field read by its own parser (`parse_with`, `sep`, `with`) and typed `Option<Secret<T>>`, or a
   `Box`, `Arc`, `Rc`, `Cell` or `RefCell` of a `Secret`, showed its value: the derive looked only
   at the outer type's name. It now looks through those wrappers, as it did at `Secret` itself.
+- An `Arc`, `Rc`, `Cell` or `RefCell` of a `Secret`, read by its own type, showed its value and
+  the parser's error, which may quote it: the wrapper read the variable itself, so `Secret`'s
+  read never ran. Its issues are now hidden whole, the parser's error replaced.
+
+### Changed
+
+- The usage entry of an `Option`, `Arc`, `Rc`, `Cell` or `RefCell` of a type is now built from the
+  type's own entry, with the wrapper's type name and, but for `Option`, its own `required`: a type
+  whose `get_env_entries` says more than the plain entry (a description, a hidden default) keeps
+  it behind the wrapper, where the table showed the plain entry before.
 
 ## 3.1.0
 

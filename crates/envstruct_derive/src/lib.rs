@@ -907,15 +907,11 @@ fn collect_fn(
             let __envstruct_mark = sink.mark();
             let __envstruct_prefix: &str = ::core::convert::AsRef::<str>::as_ref(&prefix);
             let _ = default;
-            // the outermost struct notes every secret variable below it before any is read, so a
-            // `refine` anywhere hides an issue about one, whatever parses first and whoever
-            // drives the sink
-            let __envstruct_outermost = sink.enter_struct();
-            if __envstruct_outermost {
-                let __envstruct_listing =
-                    <Self as ::envstruct::EnvParseNested>::get_env_entries(__envstruct_prefix, default);
-                sink.note_secrets(&__envstruct_listing);
-            }
+            // every secret variable below is noted before any is read, so a `refine` anywhere
+            // hides an issue about one, whatever parses first and whoever drives the sink
+            let __envstruct_listing =
+                <Self as ::envstruct::EnvParseNested>::get_env_entries(__envstruct_prefix, default);
+            sink.note_secrets(&__envstruct_listing);
             #( #gate_stmts )*
             #off_stmts
             #( #field_stmts )*
@@ -924,7 +920,6 @@ fn collect_fn(
             let __envstruct_this: ::core::option::Option<Self> = #this;
             #refine_call
             #switch_off_parsed
-            sink.leave_struct();
             __envstruct_this
         }
     }

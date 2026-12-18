@@ -750,6 +750,26 @@ macro_rules! implement_primitive_t {
                     Ok(T::parse(val.trim())?.into())
                 }
 
+                // the wrapper's own read, trimmed; around a `Secret` it is hidden whole, the
+                // parser's error with it, since `Secret`'s own read, which may keep it, never runs
+                fn collect_from_env_vars(
+                    vars: &EnvVars,
+                    var_name: impl AsRef<str>,
+                    default: Option<&str>,
+                    sink: &mut IssueSink,
+                ) -> Option<Self> {
+                    let secret = T::secret_at(None);
+                    if secret {
+                        sink.enter_secret();
+                    }
+                    let parsed = read_var(vars, var_name.as_ref(), default, Self::parse);
+                    let value = collected(parsed, sink);
+                    if secret {
+                        sink.leave_secret();
+                    }
+                    value
+                }
+
                 // `T`'s entry, so a `Secret<T>`'s stays marked and its default hidden; required
                 // is the wrapper's own, as its parse decides it
                 fn get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Vec<EnvEntry> {

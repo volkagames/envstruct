@@ -1773,7 +1773,7 @@ fn a_secret_is_hidden_whatever_reads_it_first_and_whoever_drives_the_parse() {
     ]);
     let mut sink = IssueSink::new();
     let _ = Login::collect_from_env_vars(&vars, "APP", None, &mut sink);
-    // a second struct into the same sink is outermost in its turn, and notes its own
+    // a second struct collected into the same sink notes its own
     let other = EnvVars::from([
         ("OTHER_USER", "user"),
         ("OTHER_PASSWORD", "pw-longer"),
@@ -1995,4 +1995,118 @@ fn a_wrapper_of_a_secret_is_listed_secret_and_keeps_its_own_required() {
     let (_, report) = Wrapped::parse("APP", &vars);
     assert!(!format!("{report} {report:?} {report:#?}").contains("SECRET"));
     assert_eq!(shown(&report), [("APP_SHARED", Some(SECRET_VALUE), None)]);
+}
+
+/// A value whose parse error quotes the text it was given.
+#[derive(Debug)]
+struct Quoting(String);
+
+impl EnvParsePrimitive for Quoting {
+    fn parse(val: &str) -> Result<Self, envstruct::BoxError> {
+        match val.starts_with("ok") {
+            true => Ok(Quoting(val.to_owned())),
+            false => Err(format!("`{val}` is not ok").into()),
+        }
+    }
+}
+
+fn parse_boxed(text: &str) -> Result<Box<Secret<String>>, String> {
+    match text.starts_with("tk-") {
+        true => Ok(Box::new(Secret::new(text.to_owned()))),
+        false => Err(format!("`{text}` is no token")),
+    }
+}
+
+#[derive(EnvStruct, Debug)]
+struct Pointers {
+    quoting: std::sync::Arc<Secret<Quoting>>,
+    #[env(parse_with = parse_boxed)]
+    boxed: Box<Secret<String>>,
+}
+
+// catches: a smart pointer of a `Secret` read by its own type keeping the parser's error, which
+// quotes the value, since `Secret`'s own read never runs; and a field its own parser reads, typed
+// `Box<Secret<..>>`, shown since the derive did not look through the `Box`
+#[test]
+fn a_secret_behind_a_smart_pointer_hides_the_parsers_error() {
+    let vars = EnvVars::from([("APP_QUOTING", "bad-SECRET"), ("APP_BOXED", "x-SECRET")]);
+    let (_, report) = Pointers::parse("APP", &vars);
+    let sources: Vec<String> = report
+        .iter()
+        .filter_map(|issue| issue.source())
+        .map(|source| source.to_string())
+        .collect();
+    let printed = format!("{report} {report:?} {report:#?} {sources:?}");
+    assert!(!printed.contains("SECRET"), "{printed}");
+    assert_eq!(
+        report
+            .iter()
+            .map(|issue| (issue.var(), issue.value()))
+            .collect::<Vec<_>>(),
+        [
+            ("APP_QUOTING", Some(SECRET_VALUE)),
+            ("APP_BOXED", Some(SECRET_VALUE))
+        ]
+    );
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = reject_key)]
+struct Keyed {
+    port: u16,
+}
+
+fn reject_key(_: &Keyed, ctx: &mut RefineCtx<'_>) {
+    let var = format!("{}_KEY", ctx.prefix().trim_end_matches("_INNER"));
+    ctx.push(
+        Issue::error(var, Code::Rejected)
+            .with_value("key-SECRET")
+            .with_message("key-SECRET"),
+    );
+}
+
+/// A type written by hand: a secret key beside a derived section.
+#[derive(Debug)]
+struct Hand;
+
+impl EnvParseNested for Hand {
+    fn collect_from_env_vars(
+        vars: &EnvVars,
+        var_name: impl AsRef<str>,
+        _: Option<&str>,
+        sink: &mut IssueSink,
+    ) -> Option<Self> {
+        let prefix = var_name.as_ref();
+        let _ = <Secret<String> as EnvParsePrimitive>::collect_from_env_vars(
+            vars,
+            concat_env_name(prefix, "key"),
+            None,
+            sink,
+        );
+        let _ = Keyed::collect_from_env_vars(vars, concat_env_name(prefix, "inner"), None, sink);
+        Some(Hand)
+    }
+
+    fn get_env_entries(prefix: impl AsRef<str>, _: Option<&str>) -> Vec<EnvEntry> {
+        let prefix = prefix.as_ref();
+        let mut entries = <Secret<String> as EnvParsePrimitive>::get_env_entries(
+            concat_env_name(prefix, "key"),
+            None,
+        );
+        entries.extend(Keyed::get_env_entries(
+            concat_env_name(prefix, "inner"),
+            None,
+        ));
+        entries
+    }
+}
+
+// catches: secrets noted only by derived structs, so a type written by hand that `parse` reads
+// shows its secret when a derived section below names it
+#[test]
+fn a_type_written_by_hand_has_its_secrets_noted_by_parse() {
+    let vars = EnvVars::from([("APP_KEY", "key-SECRET"), ("APP_INNER_PORT", "1")]);
+    let (_, report) = Hand::parse("APP", &vars);
+    assert!(!format!("{report} {report:?} {report:#?}").contains("SECRET"));
+    assert_eq!(shown(&report), [("APP_KEY", Some(SECRET_VALUE), None)]);
 }

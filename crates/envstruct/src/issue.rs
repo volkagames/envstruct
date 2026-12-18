@@ -851,13 +851,10 @@ pub struct IssueSink {
     /// issue recorded is hidden. Each says whether it keeps the cause (`true` for a `Secret<T>`
     /// whose `T` never quotes the value); the cause is kept only when every one does.
     secret: Vec<bool>,
-    /// The variables secret fields read, noted from the listing before the outermost struct
-    /// parses: a `refine` runs outside their scope, so an issue it records about one of them is
-    /// hidden by name.
+    /// The variables secret fields read, noted from the listing before a struct's fields parse: a
+    /// `refine` runs outside their scope, so an issue it records about one of them is hidden by
+    /// name.
     secret_vars: Vec<String>,
-    /// How many derived structs are being collected into the sink, one inside another: the
-    /// outermost notes the secret variables of its whole listing.
-    depth: usize,
 }
 
 #[derive(Debug)]
@@ -1016,26 +1013,12 @@ impl IssueSink {
         self.secret.pop();
     }
 
-    /// Starts collecting a derived struct; `true` for the outermost one, which notes the secrets
-    /// of its listing before any field parses. Called by the derive.
-    #[doc(hidden)]
-    pub fn enter_struct(&mut self) -> bool {
-        let outermost = self.depth == 0;
-        self.depth = self.depth.saturating_add(1);
-        outermost
-    }
-
-    /// Ends collecting the struct [`enter_struct`](Self::enter_struct) started. Called by the
-    /// derive.
-    #[doc(hidden)]
-    pub fn leave_struct(&mut self) {
-        self.depth = self.depth.saturating_sub(1);
-    }
-
     /// Notes the names of the entries marked secret, a variable or a map's `PREFIX_*` pattern, so
     /// an issue a `refine` records about one is hidden. Taken from the listing before anything
     /// is read, so the order the fields parse in, a section's default and a field's type alias
-    /// change nothing. Called by the outermost derived struct.
+    /// change nothing. Called by `EnvStruct::parse` and by every derived struct as it starts, so
+    /// a caller that drives the sink itself, or a type written by hand, has them noted too; a
+    /// name noted again is skipped.
     #[doc(hidden)]
     pub fn note_secrets(&mut self, entries: &[crate::EnvEntry]) {
         for entry in entries.iter().filter(|entry| entry.secret) {
