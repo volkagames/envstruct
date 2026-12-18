@@ -312,7 +312,7 @@ An application rejects a field's value from a `refine` with `RefineCtx::reject(f
 | a default that does not parse | stays an error: a fault of the program |
 | any other error, its own `refine`'s and the gates' included | a warning, whose `gate()` names the switch |
 
-`#[env(refine = path)]` on a struct runs a check `fn(&Self, &mut RefineCtx<'_>)` once the struct's fields have parsed, on every parse, and the check records its issues through `RefineCtx::push`. `ctx.var("field")` gives the variable a field reads, for the issue to name, as in the example above.
+`#[env(refine = path)]` on a struct runs a check `fn(&Self, &mut RefineCtx<'_>)` once the struct's fields have parsed, on every parse, and the check records its issues through `RefineCtx::reject` or `RefineCtx::push`; `ctx.var("field")` gives the variable a field reads, for an issue built by hand. An issue a check records about a secret field's variable is hidden like the field's own: its value shows as `<secret>` and its message is dropped.
 
 The rules for the stand-ins a section switched off holds, and for when an error a check records about such a section becomes a warning, are in the documentation of the `EnvStruct` derive.
 

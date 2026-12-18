@@ -1400,3 +1400,109 @@ struct Misspelt {
 fn a_rejection_of_a_field_the_struct_lacks_panics_in_a_debug_build() {
     let _ = Misspelt::parse("APP", &EnvVars::from([("APP_SIZE", "1")]));
 }
+
+fn reject_secrets(login: &Login, ctx: &mut RefineCtx<'_>) {
+    if login.password.len() < 8 {
+        ctx.reject(
+            "password",
+            Some(login.password.clone()),
+            "shorter than `pw-SECRET`",
+        );
+    }
+    if login.token.expose().len() < 8 {
+        let var = ctx.var("token").unwrap();
+        let issue = Issue::error(var, Code::Rejected)
+            .with_value(login.token.expose().clone())
+            .with_message("shorter than `tk-SECRET`");
+        ctx.push(issue);
+    }
+    if login.user.len() < 2 {
+        ctx.reject("user", Some(login.user.clone()), "too short");
+    }
+}
+
+#[derive(EnvStruct, Debug)]
+struct Inner {
+    key: String,
+}
+
+fn reject_inner(cfg: &Vault, ctx: &mut RefineCtx<'_>) {
+    if cfg.inner.key.len() < 8 {
+        let var = format!("{}_KEY", ctx.var("inner").unwrap());
+        ctx.push(Issue::error(var, Code::Rejected).with_value(cfg.inner.key.clone()));
+    }
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = reject_inner)]
+struct Vault {
+    #[env(secret)]
+    inner: Inner,
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = reject_secrets)]
+struct Login {
+    user: String,
+    #[env(secret)]
+    password: String,
+    token: Secret<String>,
+}
+
+// catches: a refine's issue about a secret field recorded as given, its value or words showing
+// the secret, where the field's own parse would have hidden them; and a plain field's issue
+// hidden along with them
+#[test]
+fn a_refines_issue_about_a_secret_field_is_hidden() {
+    let vars = EnvVars::from([
+        ("APP_USER", "u"),
+        ("APP_PASSWORD", "pw-SECRET"),
+        ("APP_TOKEN", "tk-S"),
+    ]);
+    let (login, report) = Login::parse("APP", &vars);
+    assert!(login.is_none());
+    let printed = format!("{report} {report:?} {report:#?}");
+    assert!(!printed.contains("SECRET"), "{printed}");
+    assert!(!printed.contains("tk-S"), "{printed}");
+    let hidden: Vec<_> = report
+        .iter()
+        .filter(|issue| issue.var() != "APP_USER")
+        .map(|issue| (issue.var(), issue.value(), issue.message()))
+        .collect();
+    assert_eq!(
+        hidden,
+        [("APP_TOKEN", Some(SECRET_VALUE), None),],
+        "the password is long enough; the token is hidden: {report}"
+    );
+    let user = report
+        .iter()
+        .find(|issue| issue.var() == "APP_USER")
+        .unwrap();
+    assert_eq!(
+        (user.value(), user.message()),
+        (Some("u"), Some("too short"))
+    );
+
+    let vars = EnvVars::from([
+        ("APP_USER", "user"),
+        ("APP_PASSWORD", "pw-SEC"),
+        ("APP_TOKEN", "tk-longer"),
+    ]);
+    let (_, report) = Login::parse("APP", &vars);
+    let printed = format!("{report} {report:?} {report:#?}");
+    assert!(!printed.contains("pw-SEC"), "{printed}");
+    assert_eq!(
+        report
+            .iter()
+            .map(|issue| (issue.var(), issue.value()))
+            .collect::<Vec<_>>(),
+        [("APP_PASSWORD", Some(SECRET_VALUE))]
+    );
+
+    // a variable inside a secret section is hidden too
+    let vars = EnvVars::from([("APP_INNER_KEY", "k-SEC")]);
+    let (_, report) = Vault::parse("APP", &vars);
+    assert_eq!(report.len(), 1, "{report}");
+    assert_eq!(report[0].value(), Some(SECRET_VALUE));
+    assert!(!format!("{report} {report:?}").contains("k-SEC"));
+}

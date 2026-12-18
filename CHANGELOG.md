@@ -6,8 +6,14 @@
 
 - `RefineCtx::reject(field, value, message)`: a `refine` rejects a field's value in one call, the
   error naming the variable the field reads, `Code::Rejected`, the message, and the value when
-  one is given. A field name the struct does not have panics in a debug build, where
-  `ctx.var(..)` gave `None` for the check to handle.
+  one is given. A field name the struct lacks panics in a debug build; a release build records
+  the error about the struct's prefix.
+
+### Fixed
+
+- An issue a `refine` records about a secret field's variable, with `push` or `reject`, is hidden
+  like the field's own issues: its value shows as `<secret>` and its message is dropped. A check
+  runs after its fields are parsed, so before this it could show a secret value it was handed.
 
 ## 3.1.0
 

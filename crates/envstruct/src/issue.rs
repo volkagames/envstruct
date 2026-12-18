@@ -851,6 +851,10 @@ pub struct IssueSink {
     /// issue recorded is hidden. Each says whether it keeps the cause (`true` for a `Secret<T>`
     /// whose `T` never quotes the value); the cause is kept only when every one does.
     secret: Vec<bool>,
+    /// The variables, and the prefixes of sections, that secret fields read, noted as each is
+    /// parsed: a `refine` runs after them, outside their scope, so an issue it records about one
+    /// of them is hidden by name.
+    secret_vars: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -938,6 +942,13 @@ impl IssueSink {
     /// the fields are not listed.
     fn push_refined(&mut self, issue: Issue) {
         let issue = self.recorded(issue);
+        // a refine runs after the secret fields, outside their scope: an issue about one is
+        // hidden by its variable, the check's own words with it, since they may quote the value
+        let issue = if self.is_secret_var(&issue.var) {
+            issue.hidden(false)
+        } else {
+            issue
+        };
         let about_switch = self
             .inactive
             .iter()
@@ -1000,6 +1011,24 @@ impl IssueSink {
     /// Ends the parse of a secret field. Called by the derive and by `Secret`.
     pub fn leave_secret(&mut self) {
         self.secret.pop();
+    }
+
+    /// Notes that a secret field reads `name`, a variable or a section's prefix, so an issue a
+    /// `refine` records about it later is hidden too. Called by the derive and by `Secret`.
+    #[doc(hidden)]
+    pub fn note_secret(&mut self, name: &str) {
+        self.secret_vars.push(name.to_owned());
+    }
+
+    /// Whether `var` is a variable a secret field reads, or lies inside a secret section.
+    fn is_secret_var(&self, var: &str) -> bool {
+        self.secret_vars.iter().any(|name| {
+            reads(name, var)
+                || (!name.is_empty()
+                    && var
+                        .strip_prefix(name.as_str())
+                        .is_some_and(|rest| rest.starts_with('_')))
+        })
     }
 
     /// Gives `message` to every `Code::Missing` issue recorded since `mark` that has none: why an
@@ -1292,10 +1321,13 @@ impl<'a> RefineCtx<'a> {
     /// Records that the value of `field` is rejected, `message` saying why: an error with
     /// [`Code::Rejected`] about the variable `field` reads, softened like any issue
     /// [`push`](Self::push) records. `value` is shown with it; pass `None` for a value that would
-    /// not read as it was set (a size or a duration the check sees parsed) or that is secret.
+    /// not read as it was set (a size or a duration the check sees parsed). About a secret field
+    /// the issue is hidden like any its parse records: the value shows as [`SECRET_VALUE`] and the
+    /// message is dropped, since it may quote the value.
     ///
     /// A name the struct has no field for is a bug of the check: a debug build panics on it, and a
-    /// release build records the rejection about the struct's prefix, so it still stands.
+    /// release build records the rejection about the struct's prefix, or about `field` as written
+    /// where the prefix is empty, so it still stands.
     ///
     /// # Examples
     ///
@@ -1326,7 +1358,10 @@ impl<'a> RefineCtx<'a> {
     pub fn reject(&mut self, field: &str, value: Option<String>, message: impl Into<String>) {
         let var = self.var(field);
         debug_assert!(var.is_some(), "the refined struct has no field `{field}`");
-        let var = var.unwrap_or_else(|| self.prefix.to_owned());
+        let var = var.unwrap_or_else(|| match self.prefix {
+            "" => field.to_owned(),
+            prefix => prefix.to_owned(),
+        });
         let issue = Issue::error(var, Code::Rejected).with_message(message);
         let issue = match value {
             Some(value) => issue.with_value(value),
