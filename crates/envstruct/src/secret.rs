@@ -91,7 +91,6 @@ impl<T: EnvParsePrimitive> EnvParsePrimitive for Secret<T> {
         default: Option<&str>,
         sink: &mut IssueSink,
     ) -> Option<Self> {
-        sink.note_secret(var_name.as_ref());
         // a `T` whose errors only name its rule keeps them, so the reader learns why
         if T::QUOTES_VALUE {
             sink.enter_secret();
@@ -110,6 +109,10 @@ impl<T: EnvParsePrimitive> EnvParsePrimitive for Secret<T> {
     fn env_var(prefix: &str, field: &str) -> Option<String> {
         T::env_var(prefix, field)
     }
+
+    fn secret_at(_field: Option<&str>) -> bool {
+        true
+    }
 }
 
 impl<T: EnvParseNested> EnvParseNested for Secret<T> {
@@ -119,9 +122,6 @@ impl<T: EnvParseNested> EnvParseNested for Secret<T> {
         default: Option<&str>,
         sink: &mut IssueSink,
     ) -> Option<Self> {
-        // the section's own prefix, and every variable inside it, set or not
-        sink.note_secret(var_name.as_ref());
-        sink.note_secret_entries(&T::get_env_entries(var_name.as_ref(), default));
         sink.enter_secret();
         let value = T::collect_from_env_vars(vars, var_name, default, sink);
         sink.leave_secret();
@@ -134,5 +134,9 @@ impl<T: EnvParseNested> EnvParseNested for Secret<T> {
 
     fn env_var(prefix: &str, field: &str) -> Option<String> {
         T::env_var(prefix, field)
+    }
+
+    fn secret_at(_field: Option<&str>) -> bool {
+        true
     }
 }

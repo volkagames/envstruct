@@ -39,3 +39,17 @@ error[E0599]: no associated function or constant named `env_var` found for struc
   = note: the following traits define an item `env_var`, perhaps you need to implement one of them:
           candidate #1: `envstruct::EnvParseNested`
           candidate #2: `envstruct::EnvParsePrimitive`
+
+error[E0599]: no associated function or constant named `secret_at` found for struct `Foo` in the current scope
+ --> tests/compiletest/derive_error_span.rs:7:10
+  |
+3 | pub struct Foo {}
+  | -------------- associated function or constant `secret_at` not found for this struct
+...
+7 |     foo: Foo,
+  |          ^^^ associated function or constant not found in `Foo`
+  |
+  = help: items from traits can only be used if the trait is implemented and in scope
+  = note: the following traits define an item `secret_at`, perhaps you need to implement one of them:
+          candidate #1: `envstruct::EnvParseNested`
+          candidate #2: `envstruct::EnvParsePrimitive`

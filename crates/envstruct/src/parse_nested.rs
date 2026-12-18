@@ -97,6 +97,15 @@ pub trait EnvParseNested {
         let _ = (prefix, field);
         None
     }
+
+    /// Whether the variables at `field`, a dotted path as `env_var` takes it, are secret: the
+    /// field is marked `#[env(secret)]` or is a `Secret<T>`, or lies inside one. `None` asks
+    /// about the type's own value. Called through `RefineCtx::reject`.
+    #[doc(hidden)]
+    fn secret_at(field: Option<&str>) -> bool {
+        let _ = field;
+        false
+    }
 }
 
 /// `None` while none of the variables `T` reads is set; once one is, `T` is read whole and each
@@ -142,6 +151,10 @@ impl<T: EnvParseNested> EnvParseNested for Option<T> {
 
     fn env_var(prefix: &str, field: &str) -> Option<String> {
         T::env_var(prefix, field)
+    }
+
+    fn secret_at(field: Option<&str>) -> bool {
+        T::secret_at(field)
     }
 }
 
@@ -197,6 +210,10 @@ macro_rules! implement_nested_t {
 
                 fn env_var(prefix: &str, field: &str) -> Option<String> {
                     T::env_var(prefix, field)
+                }
+
+                fn secret_at(field: Option<&str>) -> bool {
+                    T::secret_at(field)
                 }
             }
         }

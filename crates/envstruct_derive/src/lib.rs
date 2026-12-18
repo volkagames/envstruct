@@ -515,6 +515,7 @@ impl ToTokens for EnvStructInputReceiver {
 
                 let collect_fn = collect_fn(fields, refine.as_ref());
                 let env_var_fn = env_var_fn(fields);
+                let secret_at_fn = secret_at_fn(fields);
                 // A `default_value` expression lives in a function of its own, so it sees the
                 // user's items, not the parse's locals (`vars`, `prefix`, `default`, `sink`).
                 let default_value_fns: Vec<_> = fields
@@ -560,6 +561,8 @@ impl ToTokens for EnvStructInputReceiver {
                         #collect_fn
 
                         #env_var_fn
+
+                        #secret_at_fn
                     }
                 }
             }
@@ -675,31 +678,11 @@ fn collect_fn(
         };
         secretly(field, &sink, parse)
     };
-    // a secret field's names, noted before it is read and whether set or not, so an issue a
-    // `refine` records about one later is hidden: every variable it reads, and the prefix of a
-    // nested section (a flattened one has none of its own: its prefix is the struct's)
-    let note_secret = |field: &EnvStructFieldReceiver| {
-        if !field.is_secret() {
-            return quote!();
-        }
-        let entries = field.entries_expr();
-        let own = if field.flatten {
-            quote!()
-        } else {
-            let var_name_expr = field.var_name_expr();
-            quote!(sink.note_secret(::core::convert::AsRef::<str>::as_ref(&#var_name_expr));)
-        };
-        quote! {
-            sink.note_secret_entries(&#entries);
-            #own
-        }
-    };
     let parse_stmt = |index: usize, field: &EnvStructFieldReceiver| {
         let local = local(index);
         let ty = &field.ty;
         let parse = parse_expr(field, quote!(vars), quote!(sink));
-        let note = note_secret(field);
-        let read = match &field.default_value {
+        match &field.default_value {
             // the default is evaluated only while none of the field's variables is set; once one
             // is, the field parses as if it had no default
             Some(DefaultValueAttr(_)) => {
@@ -721,10 +704,6 @@ fn collect_fn(
             None => quote_spanned! {field.ty.span() =>
                 let #local: ::core::option::Option<#ty> = #parse.map(::core::convert::Into::into);
             },
-        };
-        quote! {
-            #note
-            #read
         }
     };
 
@@ -886,10 +865,15 @@ fn collect_fn(
     let refine_call = refine.map(|refine| {
         quote_spanned! {refine.span() =>
             if let (true, ::core::option::Option::Some(__envstruct_value)) = (__envstruct_parsed, &__envstruct_this) {
+                // `parse` noted them already; a caller that drives the sink itself did not
+                let __envstruct_entries =
+                    <Self as ::envstruct::EnvParseNested>::get_env_entries(__envstruct_prefix, default);
+                sink.note_secrets(&__envstruct_entries);
                 #refine(__envstruct_value, &mut ::envstruct::RefineCtx::new(
                     __envstruct_prefix,
                     sink,
                     <Self as ::envstruct::EnvParseNested>::env_var,
+                    <Self as ::envstruct::EnvParseNested>::secret_at,
                 ));
             }
         }
@@ -914,6 +898,50 @@ fn collect_fn(
             #refine_call
             #switch_off_parsed
             __envstruct_this
+        }
+    }
+}
+
+/// Generates `secret_at`: the head of the path names a non-skipped field as in `env_var`. A field
+/// marked secret, or typed `Secret<..>`, is secret along with everything below it; any other asks
+/// its type, which tells a `Secret` behind an alias or an `Option`, and a secret field below. The
+/// struct's own value is not secret: whether it is, its parent's field says.
+fn secret_at_fn(fields: &ast::Fields<EnvStructFieldReceiver>) -> proc_macro2::TokenStream {
+    let arms = fields
+        .iter()
+        .enumerate()
+        .filter(|(_, field)| !field.skip)
+        .map(|(index, field)| {
+            let key = field
+                .ident
+                .as_ref()
+                .map(|ident| syn::ext::IdentExt::unraw(ident).to_string())
+                .unwrap_or_else(|| index.to_string());
+            if field.is_secret() {
+                quote!((#key, _) => true,)
+            } else if field.with.is_some() || field.reads_one_var() {
+                quote!((#key, ::core::option::Option::None) => false,)
+            } else {
+                let field_type = field.type_expr();
+                quote_spanned! {field.ty.span() =>
+                    (#key, __envstruct_rest) => #field_type::secret_at(__envstruct_rest),
+                }
+            }
+        });
+
+    quote! {
+        fn secret_at(field: ::core::option::Option<&str>) -> bool {
+            let ::core::option::Option::Some(field) = field else {
+                return false;
+            };
+            let (__envstruct_head, __envstruct_rest) = match field.split_once('.') {
+                ::core::option::Option::Some((__envstruct_head, __envstruct_rest)) => (__envstruct_head, ::core::option::Option::Some(__envstruct_rest)),
+                ::core::option::Option::None => (field, ::core::option::Option::None),
+            };
+            match (__envstruct_head, __envstruct_rest) {
+                #( #arms )*
+                _ => false,
+            }
         }
     }
 }

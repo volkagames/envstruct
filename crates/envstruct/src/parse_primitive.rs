@@ -205,6 +205,14 @@ pub trait EnvParsePrimitive {
         let _ = (prefix, field);
         None
     }
+
+    /// Whether the value is secret: a `Secret<T>`, or a wrapper of one. See
+    /// `EnvParseNested::secret_at`.
+    #[doc(hidden)]
+    fn secret_at(field: Option<&str>) -> bool {
+        let _ = field;
+        false
+    }
 }
 
 /// The value of `parsed`, or `None` with its issue recorded in `sink` as an error: the field has no
@@ -702,10 +710,14 @@ impl<T: EnvParsePrimitive> EnvParsePrimitive for Option<T> {
 
     fn get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Vec<EnvEntry> {
         // a field inside an `Option` never fails the parse while its variable is unset: the
-        // variable is not required. The entry is the default's, naming `Option<T>` as its type.
-        let mut entry = EnvEntry::new(prefix.as_ref(), std::any::type_name::<Self>(), default);
-        entry.required = false;
-        vec![entry]
+        // variable is not required. The entry is `T`'s, so a `Secret<T>`'s stays marked and its
+        // default hidden, naming `Option<T>` as its type.
+        let mut entries = T::get_env_entries(prefix, default);
+        for entry in entries.iter_mut() {
+            entry.typ = std::any::type_name::<Self>().to_owned();
+            entry.required = false;
+        }
+        entries
     }
 
     fn collect_from_env_vars(
@@ -724,6 +736,10 @@ impl<T: EnvParsePrimitive> EnvParsePrimitive for Option<T> {
         }
         T::collect_from_env_vars(vars, var_name, default, sink).map(Some)
     }
+
+    fn secret_at(field: Option<&str>) -> bool {
+        T::secret_at(field)
+    }
 }
 
 macro_rules! implement_primitive_t {
@@ -732,6 +748,19 @@ macro_rules! implement_primitive_t {
             impl<T: EnvParsePrimitive> EnvParsePrimitive for $x::<T> {
                 fn parse(val: &str) -> Result<Self, BoxError> {
                     Ok(T::parse(val.trim())?.into())
+                }
+
+                // `T`'s entry, so a `Secret<T>`'s stays marked and its default hidden
+                fn get_env_entries(prefix: impl AsRef<str>, default: Option<&str>) -> Vec<EnvEntry> {
+                    let mut entries = T::get_env_entries(prefix, default);
+                    for entry in entries.iter_mut() {
+                        entry.typ = std::any::type_name::<Self>().to_owned();
+                    }
+                    entries
+                }
+
+                fn secret_at(field: Option<&str>) -> bool {
+                    T::secret_at(field)
                 }
             }
         }

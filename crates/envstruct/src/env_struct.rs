@@ -143,6 +143,7 @@ pub trait EnvStruct: EnvParseNested {
         let entries = Self::get_env_entries(prefix, None);
         // a variable two fields read is one name held more than once by the listing
         let shared = shared_names(&entries);
+        sink.note_secrets(&entries);
         let listed: Vec<String> = entries.into_iter().map(|entry| entry.name).collect();
         sink.set_listed(listed);
         for name in shared {

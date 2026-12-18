@@ -1013,25 +1013,21 @@ impl IssueSink {
         self.secret.pop();
     }
 
-    /// Notes that a secret field reads `name`: a variable, a map's `PREFIX_*` pattern, or the
-    /// prefix a nested secret section is named by. An issue a `refine` records later about that
-    /// exact name is hidden too. Called by the derive and by `Secret`.
+    /// Notes the names of the entries marked secret, a variable or a map's `PREFIX_*` pattern, so
+    /// an issue a `refine` records about one is hidden. Taken from the listing before anything
+    /// is read, so the order the fields parse in, a section's default and a field's type alias
+    /// change nothing. Called by `EnvStruct::parse` and by the derive before a `refine`.
     #[doc(hidden)]
-    pub fn note_secret(&mut self, name: &str) {
-        self.secret_vars.push(name.to_owned());
-    }
-
-    /// Notes every variable `entries` lists, as [`note_secret`](Self::note_secret) does: the
-    /// names a secret field reads, its flattened and nested ones included, whether set or not.
-    #[doc(hidden)]
-    pub fn note_secret_entries(&mut self, entries: &[crate::EnvEntry]) {
-        for entry in entries {
-            self.note_secret(&entry.name);
+    pub fn note_secrets(&mut self, entries: &[crate::EnvEntry]) {
+        for entry in entries.iter().filter(|entry| entry.secret) {
+            if !self.secret_vars.contains(&entry.name) {
+                self.secret_vars.push(entry.name.clone());
+            }
         }
     }
 
-    /// Whether `var` is a name a secret field reads: matched exactly, or by a map's pattern, so a
-    /// sibling whose name only starts with a secret's (`APP_DB_URL` beside `APP_DB`) is not.
+    /// Whether `var` is a variable a secret field reads: matched exactly, or by a map's pattern, so
+    /// a sibling whose name only starts with a secret's (`APP_DB_URL` beside `APP_DB`) is not.
     fn is_secret_var(&self, var: &str) -> bool {
         self.secret_vars.iter().any(|name| reads(name, var))
     }
@@ -1188,21 +1184,25 @@ pub struct RefineCtx<'a> {
     prefix: &'a str,
     sink: &'a mut IssueSink,
     env_var: fn(&str, &str) -> Option<String>,
+    secret_at: fn(Option<&str>) -> bool,
 }
 
 impl<'a> RefineCtx<'a> {
-    /// A context for the struct read under `prefix`, naming its fields' variables with `env_var`,
-    /// the struct's `EnvParseNested::env_var`. Called by the derive.
+    /// A context for the struct read under `prefix`, naming its fields' variables with `env_var`
+    /// and telling a secret field with `secret_at`, the struct's `EnvParseNested::env_var` and
+    /// `EnvParseNested::secret_at`. Called by the derive.
     #[doc(hidden)]
     pub fn new(
         prefix: &'a str,
         sink: &'a mut IssueSink,
         env_var: fn(&str, &str) -> Option<String>,
+        secret_at: fn(Option<&str>) -> bool,
     ) -> Self {
         Self {
             prefix,
             sink,
             env_var,
+            secret_at,
         }
     }
 
@@ -1326,13 +1326,15 @@ impl<'a> RefineCtx<'a> {
     /// Records that the value of `field` is rejected, `message` saying why: an error with
     /// [`Code::Rejected`] about the variable `field` reads, softened like any issue
     /// [`push`](Self::push) records. `value` is shown with it; pass `None` for a value that would
-    /// not read as it was set (a size or a duration the check sees parsed). About a secret field
-    /// the issue is hidden like any its parse records: the value shows as [`SECRET_VALUE`] and the
-    /// message is dropped, since it may quote the value.
+    /// not read as it was set (a size or a duration the check sees parsed). About a secret field,
+    /// a field inside one or a section marked secret, flattened or not, the issue is hidden like
+    /// any its parse records: the value shows as [`SECRET_VALUE`] and the message is dropped,
+    /// since it may quote the value.
     ///
     /// A name the struct has no field for is a bug of the check: a debug build panics on it, and a
-    /// release build records the rejection about the struct's prefix, or about `field` as written
-    /// where the prefix is empty, so it still stands.
+    /// release build records the rejection, hidden since nothing tells what it is about, about
+    /// the struct's prefix, or about `field` as written where the prefix is empty, so it still
+    /// stands.
     ///
     /// # Examples
     ///
@@ -1363,6 +1365,9 @@ impl<'a> RefineCtx<'a> {
     pub fn reject(&mut self, field: &str, value: Option<String>, message: impl Into<String>) {
         let var = self.var(field);
         debug_assert!(var.is_some(), "the refined struct has no field `{field}`");
+        // hidden by the field, not only by its variable: a section's prefix or a flattened
+        // section's, which is the struct's own, is no variable the listing marks
+        let secret = var.is_none() || (self.secret_at)(Some(field));
         let var = var.unwrap_or_else(|| match self.prefix {
             "" => field.to_owned(),
             prefix => prefix.to_owned(),
@@ -1372,6 +1377,7 @@ impl<'a> RefineCtx<'a> {
             Some(value) => issue.with_value(value),
             None => issue,
         };
+        let issue = if secret { issue.hidden(false) } else { issue };
         self.push(issue);
     }
 }

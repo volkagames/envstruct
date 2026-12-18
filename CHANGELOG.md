@@ -7,17 +7,23 @@
 - `RefineCtx::reject(field, value, message)`: a `refine` rejects a field's value in one call, the
   error naming the variable the field reads, `Code::Rejected`, the message, and the value when
   one is given. A field name the struct lacks panics in a debug build; a release build records
-  the error about the struct's prefix.
+  the error, hidden, about the struct's prefix.
+- `EnvEntry::secret`: the variable holds a secret (a `#[env(secret)]` field, one inside it, or a
+  `Secret<T>`), so an application's own usage output or template can tell it.
 
 ### Fixed
 
 - An issue a `refine` records about a secret field's variable, with `push` or `reject`, is hidden
   like the field's own issues: its value shows as `<secret>` and its message is dropped. A check
   runs after its fields are parsed, so before this it could show a secret value it was handed.
-  The variable is matched by its exact name, as the usage table lists it: the variables of a
-  nested, flattened or `var`-named secret section and a secret that fell back to its default
-  are hidden, and a sibling whose name only starts with a secret's (`APP_DB_URL` beside a secret
-  `APP_DB`) is shown.
+  `push` matches the variable by its exact name against the usage listing's secret variables,
+  taken before anything is read: the variables of a nested, flattened or `var`-named secret
+  section, a secret a default stands in for, and a secret read after the section whose check
+  names it are hidden, and a sibling whose name only starts with a secret's (`APP_DB_URL` beside
+  a secret `APP_DB`) is shown. `reject` hides by the field: a secret field, one inside it, or a
+  secret section, flattened or not.
+- An `Option<Secret<T>>` field, or an `Arc`, `Rc`, `Cell` or `RefCell` of a `Secret`, showed its
+  declared default in the usage table: its entry is now `Secret`'s, the default `<secret>`.
 
 ## 3.1.0
 

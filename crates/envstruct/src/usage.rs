@@ -45,6 +45,10 @@ pub struct EnvEntry {
     /// The field is marked `#[env(shared)]`: it reads this variable on purpose together with
     /// another field, so it does not count towards a `shared` warning.
     pub shared: bool,
+    /// The variable holds a secret: its field is marked `#[env(secret)]`, lies inside one, or is
+    /// a `Secret<T>`. Its value is shown nowhere, and an issue a `refine` records about it is
+    /// hidden like the field's own.
+    pub secret: bool,
 }
 
 impl EnvEntry {
@@ -57,18 +61,20 @@ impl EnvEntry {
             default: default.map(|v| v.to_string()),
             description: None,
             shared: false,
+            secret: false,
         }
     }
 }
 
-/// The entries of a `#[env(secret)]` field: a default is shown as [`SECRET_VALUE`]. Called by the
-/// derive.
+/// The entries of a `#[env(secret)]` field: marked secret, a default shown as [`SECRET_VALUE`].
+/// Called by the derive and by `Secret`.
 #[doc(hidden)]
 pub fn secret_entries(entries: Vec<EnvEntry>) -> Vec<EnvEntry> {
     entries
         .into_iter()
         .map(|entry| EnvEntry {
             default: entry.default.map(|_| SECRET_VALUE.to_owned()),
+            secret: true,
             ..entry
         })
         .collect()

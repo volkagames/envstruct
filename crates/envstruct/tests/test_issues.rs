@@ -1597,8 +1597,8 @@ fn a_sibling_whose_name_starts_with_a_secrets_stays_shown() {
     );
 }
 
-// catches: a flattened secret noted by its section's prefix, which is the struct's own, so every
-// sibling is hidden; and its variables left unnoted, under a prefix and under none
+// catches: a flattened secret's variables left unnoted, under a prefix and under none; and a
+// sibling hidden with them, by a secret matched as the prefix its section is read under
 #[test]
 fn a_flattened_secret_hides_its_own_variables_only() {
     let vars = EnvVars::from([("APP_PORT", "1"), ("APP_PASSWORD", "pw-SECRET")]);
@@ -1649,6 +1649,174 @@ fn a_secrets_default_is_hidden_when_its_variable_is_unset() {
         [
             ("APP_TOKEN", Some(SECRET_VALUE), None),
             ("APP_USER", Some("nobody"), Some("unknown")),
+        ]
+    );
+}
+
+#[derive(EnvStruct, Debug)]
+struct DbSection {
+    #[env(secret)]
+    password: String,
+    host: String,
+}
+
+fn dev_db() -> DbSection {
+    DbSection {
+        password: "dev-SECRET".into(),
+        host: "localhost".into(),
+    }
+}
+
+type SecretToken = Secret<String>;
+
+fn reject_dev_values(cfg: &DevValues, ctx: &mut RefineCtx<'_>) {
+    ctx.reject(
+        "db.password",
+        Some(cfg.db.password.clone()),
+        "a development password",
+    );
+    ctx.reject("db.host", Some(cfg.db.host.clone()), "a development host");
+    if let Some(optional) = &cfg.optional {
+        let var = ctx.var("optional").unwrap();
+        ctx.push(Issue::error(var, Code::Rejected).with_value(optional.expose().clone()));
+    }
+    let var = ctx.var("aliased").unwrap();
+    ctx.push(Issue::error(var, Code::Rejected).with_value(cfg.aliased.expose().clone()));
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = reject_dev_values)]
+struct DevValues {
+    port: u16,
+    #[env(default_value = dev_db())]
+    db: DbSection,
+    #[env(default_value = Some(Secret::new(dev_token())))]
+    optional: Option<Secret<String>>,
+    #[env(default_value = Secret::new(dev_token()))]
+    aliased: SecretToken,
+}
+
+// catches: a secret noted only as its field is read, so one a section's default, an `Option`'s
+// default or an alias's default stands in for is shown; and an `Option` of a `Secret` listed
+// unmarked, its usage default shown
+#[test]
+fn a_secret_a_default_stands_in_for_is_hidden_whatever_holds_it() {
+    let vars = EnvVars::from([("APP_PORT", "1")]);
+    let (_, report) = DevValues::parse("APP", &vars);
+    assert!(!format!("{report} {report:?} {report:#?}").contains("SECRET"));
+    assert_eq!(
+        shown(&report),
+        [
+            ("APP_DB_PASSWORD", Some(SECRET_VALUE), None),
+            ("APP_DB_HOST", Some("localhost"), Some("a development host")),
+            ("APP_OPTIONAL", Some(SECRET_VALUE), None),
+            ("APP_ALIASED", Some(SECRET_VALUE), None),
+        ]
+    );
+
+    #[derive(EnvStruct, Debug)]
+    struct Defaulted {
+        #[env(default = "dev-SECRET")]
+        optional: Option<Secret<String>>,
+    }
+    let entries = Defaulted::get_env_entries("APP", None);
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.default.as_deref(), entry.secret))
+            .collect::<Vec<_>>(),
+        [("APP_OPTIONAL", Some(SECRET_VALUE), true)]
+    );
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = reject_early)]
+struct Early {
+    #[env(shared)]
+    token: String,
+}
+
+fn reject_early(early: &Early, ctx: &mut RefineCtx<'_>) {
+    ctx.reject("token", Some(early.token.clone()), "too short");
+}
+
+#[derive(EnvStruct, Debug)]
+struct Late {
+    #[env(secret, shared)]
+    token: String,
+}
+
+#[derive(EnvStruct, Debug)]
+struct Ordered {
+    #[env(flatten)]
+    early: Early,
+    #[env(flatten)]
+    late: Late,
+}
+
+// catches: secrets noted as the fields parse, so a check of a section read before the secret
+// field shows the variable both read; and the noting left to `parse` alone, so a caller driving
+// the sink itself shows a secret its struct's check rejects
+#[test]
+fn a_secret_is_hidden_whatever_reads_it_first_and_whoever_drives_the_parse() {
+    let vars = EnvVars::from([("APP_TOKEN", "tk-SECRET")]);
+    let (_, report) = Ordered::parse("APP", &vars);
+    assert!(!format!("{report} {report:?} {report:#?}").contains("SECRET"));
+    assert_eq!(shown(&report), [("APP_TOKEN", Some(SECRET_VALUE), None)]);
+
+    let vars = EnvVars::from([("APP_DB", "pg://SECRET"), ("APP_DB_URL", "pg://host")]);
+    let mut sink = IssueSink::new();
+    let _ = Sibling::collect_from_env_vars(&vars, "APP", None, &mut sink);
+    let report = sink.into_report();
+    assert!(!format!("{report} {report:?} {report:#?}").contains("SECRET"));
+    assert_eq!(
+        shown(&report),
+        [
+            ("APP_DB_URL", Some("pg://host"), Some("must use tls")),
+            ("APP_DB", Some(SECRET_VALUE), None),
+        ]
+    );
+}
+
+fn reject_sections(cfg: &Sections, ctx: &mut RefineCtx<'_>) {
+    ctx.reject("creds", Some(cfg.creds.password.clone()), "too short");
+    ctx.reject("inner", Some(cfg.inner.key.clone()), "too short");
+    ctx.reject("plain", Some(cfg.plain.host.clone()), "unknown host");
+}
+
+#[derive(EnvStruct, Debug)]
+struct PlainSection {
+    host: String,
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = reject_sections)]
+struct Sections {
+    #[env(flatten, secret)]
+    creds: Creds,
+    #[env(secret)]
+    inner: Inner,
+    plain: PlainSection,
+}
+
+// catches: a rejection of a secret section hidden only by its variable, so a section's prefix,
+// or a flattened section's, which is the struct's own, shows the value; and a plain section
+// hidden with them
+#[test]
+fn a_rejection_of_a_secret_section_is_hidden_by_the_field() {
+    let vars = EnvVars::from([
+        ("APP_PASSWORD", "pw-SECRET"),
+        ("APP_INNER_KEY", "k-SECRET"),
+        ("APP_PLAIN_HOST", "example"),
+    ]);
+    let (_, report) = Sections::parse("APP", &vars);
+    assert!(!format!("{report} {report:?} {report:#?}").contains("SECRET"));
+    assert_eq!(
+        shown(&report),
+        [
+            ("APP", Some(SECRET_VALUE), None),
+            ("APP_INNER", Some(SECRET_VALUE), None),
+            ("APP_PLAIN", Some("example"), Some("unknown host")),
         ]
     );
 }
