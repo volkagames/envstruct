@@ -1773,9 +1773,22 @@ fn a_secret_is_hidden_whatever_reads_it_first_and_whoever_drives_the_parse() {
     ]);
     let mut sink = IssueSink::new();
     let _ = Login::collect_from_env_vars(&vars, "APP", None, &mut sink);
+    // a second struct into the same sink is outermost in its turn, and notes its own
+    let other = EnvVars::from([
+        ("OTHER_USER", "user"),
+        ("OTHER_PASSWORD", "pw-longer"),
+        ("OTHER_TOKEN", "tk-SEC"),
+    ]);
+    let _ = Login::collect_from_env_vars(&other, "OTHER", None, &mut sink);
     let report = sink.into_report();
     assert!(!format!("{report} {report:?} {report:#?}").contains("SEC"));
-    assert_eq!(shown(&report), [("APP_TOKEN", Some(SECRET_VALUE), None)]);
+    assert_eq!(
+        shown(&report),
+        [
+            ("APP_TOKEN", Some(SECRET_VALUE), None),
+            ("OTHER_TOKEN", Some(SECRET_VALUE), None),
+        ]
+    );
 }
 
 fn reject_sections(cfg: &Sections, ctx: &mut RefineCtx<'_>) {
