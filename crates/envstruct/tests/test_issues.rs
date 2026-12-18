@@ -1323,3 +1323,80 @@ fn a_json_field_without_a_default_stands_in_a_section_off() {
         vec![issue("APP_QUOTA_LIMITS", "invalid", Severity::Warning)]
     );
 }
+
+fn reject_pool(pool: &Pool, ctx: &mut RefineCtx<'_>) {
+    if pool.size == 0 {
+        ctx.reject(
+            "size",
+            Some(pool.size.to_string()),
+            "must be greater than zero",
+        );
+    }
+    if pool.idle.is_zero() {
+        // a parsed duration does not read as it was set, so it is not shown
+        ctx.reject("idle", None, "must be greater than zero");
+    }
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = reject_pool)]
+struct Pool {
+    #[env(flatten, gate)]
+    pin: Option<bool>,
+    #[env(default = 4)]
+    size: usize,
+    #[env(default = "30s")]
+    idle: std::time::Duration,
+}
+
+// catches: `reject` naming another variable or code, dropping the message, showing a value it was
+// not given, or recording its error unsoftened under a gate that is off
+#[test]
+fn a_rejection_names_the_fields_variable_and_is_softened_like_any_issue() {
+    let vars = EnvVars::from([("APP_POOL_SIZE", "0"), ("APP_POOL_IDLE", "0s")]);
+    let (pool, report) = Pool::parse("APP_POOL", &vars);
+    assert!(pool.is_none());
+    assert_eq!(
+        summary(&report),
+        vec![
+            issue("APP_POOL_SIZE", "rejected", Severity::Error),
+            issue("APP_POOL_IDLE", "rejected", Severity::Error),
+        ]
+    );
+    assert_eq!(report[0].value(), Some("0"));
+    assert_eq!(report[1].value(), None);
+    for issue in report.iter() {
+        assert_eq!(issue.message(), Some("must be greater than zero"));
+    }
+
+    let vars = EnvVars::from([("APP_POOL", "false"), ("APP_POOL_SIZE", "0")]);
+    let (pool, report) = Pool::parse("APP_POOL", &vars);
+    assert!(pool.is_some());
+    assert_eq!(
+        summary(&report),
+        vec![issue("APP_POOL_SIZE", "rejected", Severity::Warning)]
+    );
+
+    // the values next to the bound pass: the check rejects zero only
+    let vars = EnvVars::from([("APP_POOL_SIZE", "1"), ("APP_POOL_IDLE", "1ns")]);
+    let (pool, report) = Pool::parse("APP_POOL", &vars);
+    assert!(pool.is_some() && report.is_empty(), "{report}");
+}
+
+fn reject_misspelt(_: &Misspelt, ctx: &mut RefineCtx<'_>) {
+    ctx.reject("sise", None, "never");
+}
+
+#[derive(EnvStruct, Debug)]
+#[env(refine = reject_misspelt)]
+struct Misspelt {
+    #[env(default = 1)]
+    size: usize,
+}
+
+// catches: a misspelt field name passing silently as an issue about no variable
+#[test]
+#[should_panic(expected = "the refined struct has no field `sise`")]
+fn a_rejection_of_a_field_the_struct_lacks_panics_in_a_debug_build() {
+    let _ = Misspelt::parse("APP", &EnvVars::from([("APP_SIZE", "1")]));
+}

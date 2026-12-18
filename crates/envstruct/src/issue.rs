@@ -1288,6 +1288,52 @@ impl<'a> RefineCtx<'a> {
     pub fn push(&mut self, issue: Issue) {
         self.sink.push_refined(issue);
     }
+
+    /// Records that the value of `field` is rejected, `message` saying why: an error with
+    /// [`Code::Rejected`] about the variable `field` reads, softened like any issue
+    /// [`push`](Self::push) records. `value` is shown with it; pass `None` for a value that would
+    /// not read as it was set (a size or a duration the check sees parsed) or that is secret.
+    ///
+    /// A name the struct has no field for is a bug of the check: a debug build panics on it, and a
+    /// release build records the rejection about the struct's prefix, so it still stands.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use envstruct::prelude::*;
+    ///
+    /// fn refine_pool(pool: &Pool, ctx: &mut RefineCtx<'_>) {
+    ///     if pool.size == 0 {
+    ///         ctx.reject("size", Some(pool.size.to_string()), "must be greater than zero");
+    ///     }
+    /// }
+    ///
+    /// #[derive(EnvStruct, Debug)]
+    /// #[env(refine = refine_pool)]
+    /// struct Pool {
+    ///     size: usize,
+    /// }
+    ///
+    /// let vars = EnvVars::from([("APP_SIZE", "0")]);
+    /// let (pool, report) = Pool::parse("APP", &vars);
+    /// assert!(pool.is_none());
+    /// assert_eq!(
+    ///     (report[0].var(), report[0].code(), report[0].value()),
+    ///     ("APP_SIZE", &Code::Rejected, Some("0"))
+    /// );
+    /// assert_eq!(report[0].message(), Some("must be greater than zero"));
+    /// ```
+    pub fn reject(&mut self, field: &str, value: Option<String>, message: impl Into<String>) {
+        let var = self.var(field);
+        debug_assert!(var.is_some(), "the refined struct has no field `{field}`");
+        let var = var.unwrap_or_else(|| self.prefix.to_owned());
+        let issue = Issue::error(var, Code::Rejected).with_message(message);
+        let issue = match value {
+            Some(value) => issue.with_value(value),
+            None => issue,
+        };
+        self.push(issue);
+    }
 }
 
 #[cfg(test)]

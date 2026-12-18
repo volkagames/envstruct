@@ -237,12 +237,9 @@ use envstruct::prelude::*;
 
 fn refine_ftps(env: &Ftps, ctx: &mut RefineCtx<'_>) {
     if env.pasv_min > env.pasv_max {
-        // MY_APP_FTPS_PASV_MIN; `None` only for a field the struct does not have
-        let var = ctx.var("pasv_min").expect("Ftps has pasv_min");
-        let issue = Issue::error(var, Code::Rejected)
-            .with_value(env.pasv_min.to_string())
-            .with_message("above `MY_APP_FTPS_PASV_MAX`");
-        ctx.push(issue);
+        // an error about MY_APP_FTPS_PASV_MIN, with its value and why
+        let value = Some(env.pasv_min.to_string());
+        ctx.reject("pasv_min", value, "above `MY_APP_FTPS_PASV_MAX`");
     }
 }
 
@@ -301,7 +298,7 @@ An issue names its variable (`var()`), a `code()`, a `severity()`, the `value()`
 
 `Code` and `Severity` are `#[non_exhaustive]`: a `match` on them needs a `_` arm (see [Versions](#versions)).
 
-An application records issues of its own from a `refine` with `RefineCtx::push`: `Issue::error(var, code)`, `Issue::warning(var, code)` or `Issue::ignored(var, without)`, with a `Code` of the library's or `Code::Custom("deprecated".into())`, and `with_value`, `with_message` and `with_source` to fill it. A message follows the code's text; with a `Custom` code it replaces the word.
+An application rejects a field's value from a `refine` with `RefineCtx::reject(field, value, message)`: an error with `Code::Rejected` about the variable the field reads, showing `value` when it is given (`None` for a secret, or a size or a duration the check sees parsed). Any other issue it records with `RefineCtx::push`: `Issue::error(var, code)`, `Issue::warning(var, code)` or `Issue::ignored(var, without)`, with a `Code` of the library's or `Code::Custom("deprecated".into())`, and `with_value`, `with_message` and `with_source` to fill it. A message follows the code's text; with a `Custom` code it replaces the word.
 
 `Config::unknown_vars("MY_APP", &vars, "MY_APP_")` lists, as `unknown` warnings, the variables under a namespace that no field reads, such as a typo. The namespace matches the start of a name, so it is given with its `_`: without it, `MY_APPLE_X` would be listed too.
 

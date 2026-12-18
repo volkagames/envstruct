@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.2.0
+
+### Added
+
+- `RefineCtx::reject(field, value, message)`: a `refine` rejects a field's value in one call, the
+  error naming the variable the field reads, `Code::Rejected`, the message, and the value when
+  one is given. A field name the struct does not have panics in a debug build, where
+  `ctx.var(..)` gave `None` for the check to handle.
+
 ## 3.1.0
 
 ### Added
